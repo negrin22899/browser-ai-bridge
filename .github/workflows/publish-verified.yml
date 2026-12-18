@@ -1,0 +1,125 @@
+name: Publish verified 1.2.5
+
+on:
+  push:
+    branches: [codex/publish-v1.2.5]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_TAG: v1.2.5
+      SOURCE_SHA: be20271ebb8647a0b74d45132cb79a0e14158444
+      BUILD_RUN: '50289055413'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Confirm the build belongs to the release commit
+        run: |
+          test "$(gh run view "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$SOURCE_SHA"
+          gh run watch "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --interval 10 --exit-status
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-artifacts
+
+      - name: Verify the installers and documentation links
+        run: |
+          node scripts/verify-release.cjs release-artifacts --all
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const files = fs.readdirSync('release-artifacts');
+          for (const name of ['README.md', 'USER_GUIDE.md', 'docs/en/README.md', 'docs/ru/README.md', 'docs/ru/QUICK_START.md']) {
+            const links = [...fs.readFileSync(name, 'utf8').matchAll(/releases\/download\/([^/\s)]+)\/([^\s)]+)/g)];
+            assert.equal(links.length, 3, name);
+            for (const [, tag, file] of links) {
+              assert.equal(tag, process.env.VERSION_TAG);
+              assert.ok(files.includes(file), `Missing asset for ${name}: ${file}`);
+            }
+          }
+          NODE
+
+      - name: Upload the checked artifacts to a draft
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION_TAG }}
+          target_commitish: ${{ env.SOURCE_SHA }}
+          name: Browser AI Bridge 1.2.5
+          draft: true
+          fail_on_unmatched_files: true
+          files: release-artifacts/*
+          body: |
+            Browser AI Bridge 1.2.5 connects editors to compatible APIs, local models, and permitted browser chats.
+
+            - OpenCode support includes streamed tool calls and file operations executed by the editor.
+            - Follow-up requests send less text when the browser chat already has the confirmed context.
+            - The browser connection finds an open chat and waits for a fresh reply, including while its window is minimized.
+            - The desktop installer includes the runtime and protects local editor access with an API token.
+
+            ## Downloads
+
+            - [Windows x64 installer](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-win-x64.exe)
+            - [macOS Apple Silicon installer](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-mac-arm64.dmg)
+            - [Linux x64 AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x86_64.AppImage)
+
+            Each installer has a matching SHA-256 file in Assets. The Windows installer is unsigned.
+
+            Проверены подключение OpenCode к ChatGPT, короткие продолжения и цепочка чтения, записи и проверки файла.
+
+            [Подключение OpenCode](https://github.com/negrin22899/browser-ai-bridge/blob/v1.2.5/docs/ru/OPENCODE.md) · [Подробности проверки](https://github.com/negrin22899/browser-ai-bridge/blob/v1.2.5/docs/ru/RELEASE_1.2.md)
+
+      - name: Compare GitHub asset digests before publishing
+        run: |
+          gh release view "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,targetCommitish > draft.json
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const {createHash} = require('node:crypto');
+          const draft = require('./draft.json');
+          const names = fs.readdirSync('release-artifacts');
+          assert.equal(draft.isDraft, true);
+          assert.equal(draft.targetCommitish, process.env.SOURCE_SHA);
+          assert.equal(draft.assets.length, names.length);
+          for (const name of names) {
+            const asset = draft.assets.find(asset => asset.name === name);
+            assert.ok(asset, `Missing GitHub asset: ${name}`);
+            const bytes = fs.readFileSync(`release-artifacts/${name}`);
+            const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+            assert.equal(asset.size, bytes.length);
+            assert.equal(asset.digest, digest);
+            console.log(name, digest);
+          }
+          NODE
+
+      - name: Publish as Latest
+        run: |
+          gh release edit "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$VERSION_TAG"
+          test "$(git ls-remote origin "refs/tags/$VERSION_TAG" | cut -f1)" = "$SOURCE_SHA"
+
+      - name: Verify public downloads match the build
+        run: |
+          mkdir public-downloads
+          for file in Browser-AI-Bridge-1.2.5-win-x64.exe Browser-AI-Bridge-1.2.5-mac-arm64.dmg Browser-AI-Bridge-1.2.5-linux-x86_64.AppImage; do
+            curl --fail --silent --show-error --location --retry 4 --retry-delay 3 --max-time 120 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION_TAG/$file" \
+              --output "public-downloads/$file"
+            (cd public-downloads && sha256sum -c "../release-artifacts/$file.sha256")
+          done
