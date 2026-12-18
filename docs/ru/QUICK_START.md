@@ -30,7 +30,7 @@ Browser AI Bridge (BAB) позволяет использовать AI асси�
 |-----------|---------|
 | Windows x64 | [.exe](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-win-x64.exe) |
 | macOS (Apple Silicon) | [.dmg](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-mac-arm64.dmg) |
-| Linux x64 | [.AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x64.AppImage) |
+| Linux x64 | [.AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x86_64.AppImage) |
 
 Установите и откройте приложение. Готово!
 

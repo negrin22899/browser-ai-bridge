@@ -9,7 +9,7 @@ const metadata = entries.filter((file) => /^latest.*\.yml$/.test(file));
 const installers = {
   win32: `Browser-AI-Bridge-${version}-win-x64.exe`,
   darwin: `Browser-AI-Bridge-${version}-mac-arm64.dmg`,
-  linux: `Browser-AI-Bridge-${version}-linux-x64.AppImage`,
+  linux: `Browser-AI-Bridge-${version}-linux-x86_64.AppImage`,
 };
 const required = process.argv.includes('--all') ? Object.values(installers) : [installers[process.platform]];
 for (const name of required) {
