@@ -29,7 +29,8 @@ jobs:
         run: npm ci
 
       - name: Validate release version
-        run: node -e "const tag = 'v' + require('./apps/desktop/package.json').version; if (process.env.GITHUB_REF_NAME !== (process.env.GITHUB_REF_TYPE === 'tag' ? tag : 'codex/release-' + tag)) process.exit(1)"
+        run: |
+          node -e "const tag = 'v' + require('./apps/desktop/package.json').version; if (process.env.GITHUB_REF_NAME !== (process.env.GITHUB_REF_TYPE === 'tag' ? tag : 'codex/release-' + tag)) process.exit(1)"
 
       - name: Build
         run: npm run build
