@@ -25,6 +25,8 @@ import {
   hasGoogleSessionCookies,
 } from './app-profile.js';
 import { snapshotChromeCookies, chromeLooksSignedIn, readChromeAccountHint } from './chrome-profile.js';
+import { validateCdpUrl } from './connection.js';
+import { ConversationContext, type PromptDelivery } from './conversation-context.js';
 
 export interface PlaywrightProviderOptions {
   id: string;
@@ -37,6 +39,9 @@ export interface PlaywrightProviderOptions {
   useExistingProfile?: boolean;
   userDataDir?: string;
   cdpPort?: number;
+  connectionMode?: 'auto' | 'managed' | 'cdp';
+  cdpUrl?: string;
+  tabUrl?: string;
 }
 
 /**
@@ -59,6 +64,12 @@ export class PlaywrightProvider implements Provider {
   private userDataDir?: string;
   private cdpPort: number;
   private blockError: BlockErrorCode | null = null;
+  private connectionMode: 'auto' | 'managed' | 'cdp';
+  private cdpUrl: string;
+  private attached = false;
+  private connectionError: string | null = null;
+  private conversationContext = new ConversationContext();
+  private promptDelivery: PromptDelivery | null = null;
 
   constructor(options: PlaywrightProviderOptions) {
     this.id = options.id;
@@ -70,6 +81,12 @@ export class PlaywrightProvider implements Provider {
     this.useExistingProfile = options.useExistingProfile ?? true;
     this.userDataDir = options.userDataDir;
     this.cdpPort = options.cdpPort ?? 9222;
+    this.connectionMode = options.connectionMode ?? 'auto';
+    this.cdpUrl = validateCdpUrl(options.cdpUrl ?? `http://127.0.0.1:${this.cdpPort}`);
+    if (options.tabUrl) {
+      if (this.connectionMode === 'managed') this.adapter.setStartPageUrl(options.tabUrl);
+      else this.adapter.setTargetPageUrl(options.tabUrl);
+    }
   }
 
   get status(): ProviderStatus {
@@ -82,6 +99,7 @@ export class PlaywrightProvider implements Provider {
     }
 
     this._status = 'connecting';
+    this.conversationContext.clear();
 
     try {
       this.browser = await withConnectionRetry(
@@ -99,13 +117,20 @@ export class PlaywrightProvider implements Provider {
       this.session = await this.adapter.createSession();
 
       this._status = 'connected';
+      this.connectionError = null;
     } catch (error) {
       this._status = 'error';
+      this.connectionError = error instanceof Error ? error.message : String(error);
       throw error;
     }
   }
 
   private async launchBrowser(): Promise<Browser> {
+    if (this.connectionMode === 'cdp') {
+      const browser = await chromium.connectOverCDP(this.cdpUrl, { timeout: 10000 });
+      this.attached = true;
+      return browser;
+    }
     const info = getBrowserInfo(this.browserId);
     const executablePath = this.executablePath || info?.executablePath || '';
     const userDataDir = this.userDataDir || ensureAppProfileDir();
@@ -116,13 +141,22 @@ export class PlaywrightProvider implements Provider {
       );
     }
 
-    void this.headless;
-    void this.useExistingProfile;
-    void this.cdpPort;
+    if (this.connectionMode === 'managed') {
+      const context = await chromium.launchPersistentContext(userDataDir, {
+        executablePath, headless: this.headless,
+      });
+      console.log('[browser] Dedicated profile ready');
+      return this.wrapContext(context);
+    }
+
+    if (!this.useExistingProfile) {
+      return chromium.launch({ headless: this.headless, executablePath });
+    }
 
     // 1) User's Chrome via CDP if it was started with --remote-debugging-port.
     try {
-      const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`);
+      this.attached = true;
       console.log('[browser] Attached to user Chrome (CDP)');
       return browser;
     } catch {
@@ -133,7 +167,8 @@ export class PlaywrightProvider implements Provider {
     //    never closes tabs) and run headless with that login.
     try {
       const account = readChromeAccountHint();
-      const snap = snapshotChromeCookies(userDataDir);
+      const snap = !this.userDataDir && ['gemini', 'google-ai'].includes(this.adapter.siteId)
+        ? snapshotChromeCookies(userDataDir) : false;
       if (snap) {
         console.log('[browser] Using Chrome profile snapshot%s', account ? ` (${account})` : '');
       }
@@ -142,8 +177,9 @@ export class PlaywrightProvider implements Provider {
     }
 
     const cookies = toPlaywrightCookies(loadAuthCookies());
-    const hasAuth = cookies.length > 0 && hasGoogleSessionCookies();
-    const headless = true;
+    const hasAuth = ['gemini', 'google-ai'].includes(this.adapter.siteId)
+      && cookies.length > 0 && hasGoogleSessionCookies();
+    const headless = this.headless;
 
     try {
       const context = await chromium.launchPersistentContext(userDataDir, {
@@ -162,7 +198,7 @@ export class PlaywrightProvider implements Provider {
           console.warn('[browser] addCookies failed:', e);
         }
       }
-      console.log('[browser] Started headless on profile snapshot');
+      console.log('[browser] Started browser on app profile');
       return context.browser() ?? (this.wrapContext(context) as unknown as Browser);
     } catch (error) {
       console.warn('[browser] profile launch failed:', error);
@@ -171,7 +207,7 @@ export class PlaywrightProvider implements Provider {
     // 3) Isolated headless (no login).
     console.warn('[browser] Launching isolated headless Chrome');
     return await chromium.launch({
-      headless: true,
+      headless: this.headless,
       executablePath,
     });
   }
@@ -206,6 +242,7 @@ export class PlaywrightProvider implements Provider {
     }
 
     console.warn('Browser session no longer active, recreating...');
+    this.conversationContext.clear();
     this.session = await withRetry(
       () => this.adapter.createSession(),
       { maxRetries: 2, initialDelay: 500, maxDelay: 2000 }
@@ -214,22 +251,25 @@ export class PlaywrightProvider implements Provider {
   }
 
   async disconnect(): Promise<void> {
+    this.conversationContext.clear();
     if (this._status === 'disconnected') {
       return;
     }
 
     try {
       if (this.session) {
-        await this.session.close();
+        if (this.attached) await this.session.detach();
+        else await this.session.close();
         this.session = null;
       }
 
+      await this.adapter.close(this.attached);
       if (this.browser) {
         await this.browser.close();
         this.browser = null;
       }
 
-      await this.adapter.close();
+      this.attached = false;
       this._status = 'disconnected';
     } catch (error) {
       this._status = 'error';
@@ -237,7 +277,11 @@ export class PlaywrightProvider implements Provider {
     }
   }
 
-  async send(request: ChatCompletionRequest): Promise<ChatCompletionResponse> {
+  async probe(prompt = 'Hello'): Promise<ChatCompletionResponse> {
+    return this.send({ model: this.id, messages: [{ role: 'user', content: prompt }] }, { singleAttempt: true });
+  }
+
+  async send(request: ChatCompletionRequest, options?: { singleAttempt?: boolean }): Promise<ChatCompletionResponse> {
     if (this._status !== 'connected') {
       throw new Error('Provider not connected');
     }
@@ -248,34 +292,16 @@ export class PlaywrightProvider implements Provider {
       // Recreate the tab if it was closed since the last request.
       const session = await this.ensureSession();
 
-      // Build conversation context from all messages except the last user message
-      const lastUserIdx = request.messages.length - 1;
-      const contextMessages = request.messages.slice(0, lastUserIdx);
-      const userMessage = request.messages[lastUserIdx]?.content ?? '';
-
-      // Build context string from system/assistant messages
-      let context: string | undefined;
-      if (contextMessages.length > 0) {
-        const parts: string[] = [];
-        for (const msg of contextMessages) {
-          if (msg.role === 'system') {
-            parts.push(`[System]: ${msg.content}`);
-          } else if (msg.role === 'assistant') {
-            parts.push(`[Assistant]: ${msg.content}`);
-          } else if (msg.role === 'user') {
-            parts.push(`[User]: ${msg.content}`);
-          }
-        }
-        if (parts.length > 0) {
-          context = parts.join('\n');
-        }
-      }
+      const turn = this.conversationContext.prepare(request, await this.contextMarker(session));
+      this.promptDelivery = turn.stats;
 
       // Attach CDP interception BEFORE sending so the SSE response is captured.
-      const capture = await this.captureCdpStream(session);
+      // The visible diagnostic verifies the page itself, without waiting for
+      // native stream formats that may have changed independently of the DOM.
+      const capture = options?.singleAttempt || request.tools?.length ? null : await this.captureCdpStream(session);
 
       // Send message to AI with context
-      await this.adapter.sendMessage(session, userMessage, context);
+      await this.adapter.sendMessage(session, turn.message, turn.context, options?.singleAttempt ? 0 : 2);
 
       // Prefer the real token stream captured from the network; fall back to
       // DOM reading when nothing was captured or the stream did not complete.
@@ -293,6 +319,8 @@ export class PlaywrightProvider implements Provider {
         responseText = await this.adapter.readResponse(session);
       }
 
+      this.conversationContext.commit(request, await this.contextMarker(session), responseText, turn.revision);
+
       this.blockError = null;
       this._status = 'connected';
 
@@ -308,6 +336,7 @@ export class PlaywrightProvider implements Provider {
         }],
       };
     } catch (error) {
+      this.conversationContext.clear();
       this._status = 'error';
       if (error instanceof ProviderBlockError) {
         this.blockError = error.code;
@@ -323,26 +352,15 @@ export class PlaywrightProvider implements Provider {
 
     this._status = 'busy';
     const chunkId = `pw-${Date.now()}`;
+    let completed = false;
 
     try {
       // Recreate the tab if it was closed since the last request.
       const session = await this.ensureSession();
 
-      // Build conversation context
-      const lastUserIdx = request.messages.length - 1;
-      const contextMessages = request.messages.slice(0, lastUserIdx);
-      const userMessage = request.messages[lastUserIdx]?.content ?? '';
-
-      let context: string | undefined;
-      if (contextMessages.length > 0) {
-        const parts: string[] = [];
-        for (const msg of contextMessages) {
-          if (msg.role === 'system') parts.push(`[System]: ${msg.content}`);
-          else if (msg.role === 'assistant') parts.push(`[Assistant]: ${msg.content}`);
-          else if (msg.role === 'user') parts.push(`[User]: ${msg.content}`);
-        }
-        if (parts.length > 0) context = parts.join('\n');
-      }
+      const turn = this.conversationContext.prepare(request, await this.contextMarker(session));
+      this.promptDelivery = turn.stats;
+      let responseText = '';
 
       // Attach CDP interception BEFORE sending so the SSE response is captured.
       const capture = await this.captureCdpStream(session);
@@ -375,7 +393,7 @@ export class PlaywrightProvider implements Provider {
       };
 
       // Send message to AI with context
-      await this.adapter.sendMessage(session, userMessage, context);
+      await this.adapter.sendMessage(session, turn.message, turn.context);
 
       if (capture) {
         try {
@@ -383,10 +401,14 @@ export class PlaywrightProvider implements Provider {
           // if nothing arrives, fall back to DOM reading.
           const first = await capture.stream.take(4000);
           if (first !== null) {
+            responseText += first;
             yield makeChunk(first);
             for await (const token of capture.stream.tokens()) {
+              responseText += token;
               yield makeChunk(token);
             }
+            this.conversationContext.commit(request, await this.contextMarker(session), responseText, turn.revision);
+            completed = true;
             yield finalChunk;
             this.blockError = null;
             this._status = 'connected';
@@ -399,24 +421,38 @@ export class PlaywrightProvider implements Provider {
 
       // Fallback: read from DOM as the response renders.
       for await (const chunk of this.adapter.streamResponse(session)) {
+        responseText += chunk;
         yield makeChunk(chunk);
       }
+
+      this.conversationContext.commit(request, await this.contextMarker(session), responseText, turn.revision);
+      completed = true;
 
       yield finalChunk;
 
       this.blockError = null;
       this._status = 'connected';
     } catch (error) {
+      this.conversationContext.clear();
       this._status = 'error';
       if (error instanceof ProviderBlockError) {
         this.blockError = error.code;
       }
       throw error;
+    } finally {
+      if (!completed) this.conversationContext.clear();
+      if (this._status === 'busy') this._status = 'connected';
     }
   }
 
   async health(): Promise<HealthCheckResult> {
     try {
+      if (this._status === 'connecting') {
+        return { healthy: false, details: { status: 'connecting' } };
+      }
+      if (this._status === 'error' && this.connectionError) {
+        return { healthy: false, error: this.connectionError, details: { status: this._status } };
+      }
       // A block (auth/rate-limit/CAPTCHA) is an explicit, actionable failure.
       if (this.blockError) {
         return {
@@ -465,6 +501,7 @@ export class PlaywrightProvider implements Provider {
           status: this._status,
           sessionId: this.session.id,
           url: this.session.url,
+          ...(this.promptDelivery ? { promptDelivery: this.promptDelivery } : {}),
         },
       };
     } catch (error) {
@@ -493,7 +530,13 @@ export class PlaywrightProvider implements Provider {
   }
 
   cancel(): void {
+    this.conversationContext.clear();
     this.adapter.cancel();
+  }
+
+  private async contextMarker(session: BrowserSession): Promise<string | null> {
+    try { return await this.adapter.getConversationMarker?.(session) ?? null; }
+    catch { return null; } // Cannot verify browser state: resend full context.
   }
 
   getAdapter(): PlaywrightAdapter {

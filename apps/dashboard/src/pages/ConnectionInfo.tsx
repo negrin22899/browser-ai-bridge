@@ -7,14 +7,17 @@ import {
   Key,
   Terminal,
   ExternalLink,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
-import { api, type HealthStatus } from '../lib/api';
+import { api, getApiToken, getApiBaseUrl, type HealthStatus } from '../lib/api';
 import { Accordion } from '../components/motion';
 
 export default function ConnectionInfo() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const [port] = useState('3000');
+  const [tokenVisible, setTokenVisible] = useState(false);
+  const token = getApiToken();
 
   useEffect(() => {
     async function load() {
@@ -34,14 +37,16 @@ export default function ConnectionInfo() {
     setTimeout(() => setCopied(null), 2000);
   };
 
-  const baseUrl = `http://localhost:${port}`;
-  const providers = health
+  const baseUrl = getApiBaseUrl();
+  // Unauthenticated health responses are intentionally minimal (no provider list).
+  const providers = health?.providers
     ? Object.entries(health.providers).map(([id, data]) => ({
         id,
         name: id.charAt(0).toUpperCase() + id.slice(1),
         healthy: data.healthy,
       }))
     : [];
+  const model = providers.find((provider) => provider.healthy)?.id ?? providers[0]?.id ?? 'MODEL_ID';
 
   const cardClass = 'rounded-xl glass';
   const codeClass = 'px-3 py-2 rounded-lg font-mono text-sm bg-surface-inset text-success';
@@ -91,13 +96,50 @@ export default function ConnectionInfo() {
           </div>
 
           <div>
-            <label className="text-xs font-medium text-text-muted">Base URL</label>
+            <label className="text-xs font-medium text-text-muted">Base URL (OpenCode / OpenAI-compatible)</label>
             <div className="flex items-center gap-2 mt-1">
-              <code className={`${codeClass} flex-1`}>{baseUrl}</code>
-              <CopyButton text={baseUrl} id="base" />
+              <code className={`${codeClass} flex-1`}>{baseUrl}/v1</code>
+              <CopyButton text={`${baseUrl}/v1`} id="base" />
             </div>
           </div>
         </div>
+      </div>
+
+      {/* API Token */}
+      <div className={`${cardClass} p-6 mb-6`}>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-accent-soft text-accent">
+            <Key className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-semibold text-text">API Token</h2>
+            <p className="text-sm text-text-muted">
+              Every request must send{' '}
+              <code className="font-mono">Authorization: Bearer &lt;token&gt;</code>
+            </p>
+          </div>
+        </div>
+
+        {token ? (
+          <div className="flex items-center gap-2">
+            <code className={`${codeClass} flex-1 truncate`}>
+              {tokenVisible ? token : `${'•'.repeat(16)}${token.slice(-4)}`}
+            </code>
+            <button
+              onClick={() => setTokenVisible((v) => !v)}
+              className="p-2 rounded-lg hover:bg-surface-inset text-text-muted hover:text-accent transition-colors"
+              aria-label={tokenVisible ? 'Hide token' : 'Show token'}
+            >
+              {tokenVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+            <CopyButton text={token} id="token" />
+          </div>
+        ) : (
+          <p className="text-sm text-text-subtle">
+            Token unavailable. Start the server, then reopen this window (desktop app) or
+            set <code className="font-mono">VITE_BAB_TOKEN</code> for a dashboard dev server.
+          </p>
+        )}
       </div>
 
       {/* Available Models */}
@@ -161,21 +203,22 @@ export default function ConnectionInfo() {
 
         <div className="space-y-4">
           <div>
-            <h3 className="text-sm font-medium mb-2 text-text">OpenCode / Continue</h3>
+            <h3 className="text-sm font-medium mb-2 text-text">OpenCode — Custom Provider</h3>
             <pre className={`${codeClass} overflow-x-auto`}>
-{`{
-  "apiBase": "${baseUrl}",
-  "model": "gemini"
-}`}
+{`Type: OpenAI-compatible (Chat Completions)
+Base URL: ${baseUrl}/v1
+Model ID: ${model}
+API key: copy the local API Token above`}
             </pre>
           </div>
 
           <div>
-            <h3 className="text-sm font-medium mb-2 text-text">Cursor</h3>
+            <h3 className="text-sm font-medium mb-2 text-text">Other OpenAI-compatible clients</h3>
             <pre className={`${codeClass} overflow-x-auto`}>
-{`Settings → AI → API
-API URL: ${baseUrl}/v1/chat/completions
-Model: gemini`}
+{`Base URL: ${baseUrl}/v1
+Chat endpoint: ${baseUrl}/v1/chat/completions
+Model: ${model}
+Authorization: Bearer <local API Token>`}
             </pre>
           </div>
 
@@ -184,11 +227,12 @@ Model: gemini`}
             <div className="flex items-start gap-2">
               <pre className={`${codeClass} flex-1 overflow-x-auto`}>
 {`curl ${baseUrl}/v1/chat/completions \\
+  -H "Authorization: Bearer <local API Token>" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"gemini","messages":[{"role":"user","content":"Hello!"}]}'`}
+  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}],"tool_choice":"none"}'`}
               </pre>
               <CopyButton
-                text={`curl ${baseUrl}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"gemini","messages":[{"role":"user","content":"Hello!"}]}'`}
+                text={`curl ${baseUrl}/v1/chat/completions -H "Authorization: Bearer <local API Token>" -H "Content-Type: application/json" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}],"tool_choice":"none"}'`}
                 id="curl"
               />
             </div>
@@ -221,8 +265,9 @@ Model: gemini`}
             }
           >
             <p className="text-sm text-text-muted">
-              Open Chrome (or Edge / Brave / Opera / Vivaldi) and sign in to Gemini, ChatGPT,
-              Claude, or DeepSeek. Browser AI Bridge reuses that session — no API keys.
+              Connect a provider in the Providers screen first. For a browser connection,
+              use the app sign-in window or a browser exposing local CDP. External API keys
+              are not required for browser mode; the local bridge token above is required.
             </p>
           </Accordion>
 

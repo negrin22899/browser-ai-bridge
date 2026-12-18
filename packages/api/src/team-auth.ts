@@ -37,7 +37,7 @@ function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex');
 }
 
-function parseBearer(header: string | undefined): string | null {
+export function parseBearerHeader(header: string | undefined): string | null {
   if (!header) return null;
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
   return match ? match[1].trim() : null;
@@ -82,7 +82,7 @@ export class TeamAuth {
   }
 
   authenticate(authHeader: string | undefined): ClientIdentity | null {
-    const key = parseBearer(authHeader);
+    const key = parseBearerHeader(authHeader);
     if (!key) return null;
 
     const hash = hashKey(key);

@@ -89,6 +89,10 @@ export class PermissionBroker {
     return true;
   }
 
+  denyAll(reason = 'cancelled'): void {
+    for (const id of [...this.pending.keys()]) this.finish(id, { allowed: false, reason });
+  }
+
   private finish(id: string, decision: PermissionDecision): void {
     const timer = this.timers.get(id);
     if (timer) clearTimeout(timer);

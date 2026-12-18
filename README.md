@@ -1,12 +1,17 @@
 # 🌉 Browser AI Bridge
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js](https://img.shields.io/badge/Node.js-20+-green.svg)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.12+-green.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6+-blue.svg)](https://www.typescriptlang.org/)
 [![GitHub Stars](https://img.shields.io/github/stars/negrin22899/browser-ai-bridge?style=social)](https://github.com/negrin22899/browser-ai-bridge)
 [![GitHub Issues](https://img.shields.io/github/issues/negrin22899/browser-ai-bridge)](https://github.com/negrin22899/browser-ai-bridge/issues)
 
-**Use AI in your code editor — no API keys needed!**
+**Connect local models, official APIs and permitted browser chats to your code editor.**
+
+Browser-session support depends on each service's terms; a working adapter does
+not establish permission to automate that service. Official APIs, local compatible
+servers, and configurable permitted browser interfaces are supported.
+See [hybrid and custom provider setup (Russian)](./docs/ru/HYBRID.md).
 
 [English](./docs/en/QUICK_START.md) | [Русский](./docs/ru/README.md)
 
@@ -22,7 +27,7 @@
 | 🤖 Multiple AI | Gemini, ChatGPT, Claude, DeepSeek |
 | 🖥️ Desktop App | Easy GUI for beginners |
 | ⌨️ CLI | For developers and automation |
-| 🔒 Secure | Local processing, no data sent to third parties |
+| 🔒 Local bridge | Prompts are sent to your selected AI provider; use a local model for local inference |
 | 🔧 Extensible | Plugin system for custom providers |
 
 ---
@@ -31,13 +36,15 @@
 
 ### For Beginners (Recommended)
 
+[Release 1.2.5](https://github.com/negrin22899/browser-ai-bridge/releases/tag/v1.2.5)
+
 **Just download and install — no command line needed!**
 
 | Platform | Download |
 |----------|----------|
-| 🪟 Windows | [⬇️ Download Installer (.exe)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge.Setup.1.1.0.exe) |
-| 🍎 macOS | [⬇️ Download Installer (.dmg)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge-1.1.0-arm64.dmg) |
-| 🐧 Linux | [⬇️ Download Installer (.AppImage)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge-1.1.0.AppImage) |
+| Windows x64 | [.exe](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-win-x64.exe) |
+| macOS (Apple Silicon) | [.dmg](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-mac-arm64.dmg) |
+| Linux x64 | [.AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x64.AppImage) |
 
 **Installation:**
 1. Download the installer for your OS
@@ -49,13 +56,13 @@
 ### For Developers
 
 ```bash
-# Quick setup
-npx browser-ai-bridge init
-
-# Or clone and setup
+# Build the current development version
 git clone https://github.com/negrin22899/browser-ai-bridge.git
 cd browser-ai-bridge
-npm run setup
+npm ci
+npm --prefix apps/desktop ci
+npm run build
+npm --prefix apps/desktop start
 ```
 
 📖 [Developer Guide](./docs/en/QUICK_START.md)
@@ -64,10 +71,18 @@ npm run setup
 
 ## 🚀 Quick Start
 
-### Step 1: Sign in to AI Provider
+### Step 1: Choose a connection method
 
-Open Chrome and sign in to ONE of these:
-- **Gemini**: https://gemini.google.com (recommended)
+In the desktop app, open **Providers → Connect AI** and choose an API/local server,
+a dedicated browser login for background use, or an open browser tab via local CDP.
+Select your project folder and use **Test response** to verify a reply.
+See [setup and CLI commands](./docs/ru/HYBRID.md).
+
+For a permitted browser connection:
+
+Use **Open sign-in window**, sign in, leave the chat open, and choose **Check open chat**.
+Examples of implemented site adapters (permission and live compatibility must be checked separately):
+- **Gemini**: https://gemini.google.com
 - **ChatGPT**: https://chatgpt.com
 - **Claude**: https://claude.ai
 - **DeepSeek**: https://chat.deepseek.com
@@ -80,7 +95,8 @@ Open Chrome and sign in to ONE of these:
 
 **CLI:**
 ```bash
-bab serve --site gemini
+bab login --site gemini
+bab serve --connection managed --site gemini --workspace /path/to/your/project
 ```
 
 ### Step 3: Configure Your IDE
@@ -117,12 +133,12 @@ Model: gemini
 
 | Provider | URL | Status |
 |----------|-----|--------|
-| 🟢 Gemini | gemini.google.com | ✅ E2E tested |
+| 🟢 Gemini | gemini.google.com | ✅ Adapter implemented |
 | 🟢 ChatGPT | chatgpt.com | ✅ Implemented |
 | 🟢 Claude | claude.ai | ✅ Implemented |
 | 🟢 DeepSeek | chat.deepseek.com | ✅ Implemented |
 
-> Only Gemini is verified end-to-end in CI. The other providers are implemented but should be verified against their current UI before relying on them in production.
+> CI tests all three connection methods against local fixtures. Live provider interfaces require separate verification and permission to automate them; these checks do not establish service availability or permitted use.
 
 ---
 
@@ -141,13 +157,13 @@ Model: gemini
 A: Yes! You just need free access to the AI service.
 
 **Q: Do I need API keys?**
-A: No! It uses your browser session.
+A: Official APIs generally need a key. Local compatible servers may work without one; permitted browser connections use a saved browser session.
 
 **Q: Which AI should I use?**
-A: Try Gemini first - it's the most reliable.
+A: Use a local compatible model or an official API for a documented programmatic connection. Browser adapters require permission and verification against the current interface.
 
 **Q: Is my data safe?**
-A: Yes, everything stays on your computer.
+A: The bridge runs locally. Prompts and context are sent to the AI provider you select; use a local model if they must stay on your computer.
 
 ---
 

@@ -1,6 +1,6 @@
 {
   "name": "browser-ai-bridge",
-  "version": "1.0.0",
+  "version": "1.2.5",
   "private": true,
   "description": "Local runtime bridging browser AI with developer tools via Tool Negotiation",
   "license": "MIT",
@@ -12,7 +12,7 @@
     "!apps/desktop"
   ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "setup": "node setup.js",
@@ -21,6 +21,9 @@
     "build:desktop:mac": "cd apps/desktop && npm run build:mac",
     "build:desktop:linux": "cd apps/desktop && npm run build:linux",
     "test": "npm run test --workspaces --if-present",
+    "test:local": "node scripts/smoke-local.mjs && node scripts/smoke-connection-startup.mjs",
+    "test:ide": "node scripts/smoke-ide.mjs",
+    "test:desktop": "npm --prefix apps/desktop run compile && node scripts/smoke-desktop.mjs",
     "lint": "npm run lint --workspaces",
     "clean": "npm run clean --workspaces --if-present && rm -rf packages/*/tsconfig.build.tsbuildinfo apps/*/tsconfig.build.tsbuildinfo examples/*/tsconfig.build.tsbuildinfo packages/tools/*/tsconfig.build.tsbuildinfo",
     "dashboard": "npm run dev -w @bab/dashboard",
@@ -29,10 +32,10 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@hono/node-server": "^2.0.12",
+    "@hono/node-server": "^2.1.11",
     "commander": "^12.1.0"
   }
 }

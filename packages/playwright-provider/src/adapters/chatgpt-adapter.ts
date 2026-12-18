@@ -13,6 +13,7 @@ const CHATGPT_CONFIG: PlaywrightAdapterConfig = {
     ...getProviderSelectors('chatgpt'),
     loading: [
       'button[aria-label*="Stop" i]',
+      'button[aria-label*="Остановить" i]',
       'button[data-testid="stop-button"]',
       '.result-streaming',
     ],

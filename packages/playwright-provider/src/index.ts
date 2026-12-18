@@ -1,6 +1,7 @@
 // Core components
 export { PlaywrightProvider } from './playwright-provider.js';
 export type { PlaywrightProviderOptions } from './playwright-provider.js';
+export { openBrowserLogin, validateCdpUrl } from './connection.js';
 
 // Browser management
 export { BrowserManager } from './browser-manager.js';

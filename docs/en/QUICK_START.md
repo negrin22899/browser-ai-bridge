@@ -19,19 +19,7 @@ Browser AI Bridge (BAB) lets you use AI assistants (Gemini, ChatGPT, Claude, Dee
 
 ## Installation (10 seconds)
 
-### Option 1: Quick Setup (Recommended)
-
-```bash
-npx browser-ai-bridge init
-```
-
-This command will:
-1. Check system requirements
-2. Install dependencies
-3. Build the project
-4. Show API URL for your IDE
-
-### Option 2: Clone and Setup
+### Option 1: Clone and Setup
 
 ```bash
 git clone https://github.com/negrin22899/browser-ai-bridge.git
@@ -39,9 +27,9 @@ cd browser-ai-bridge
 npm run setup
 ```
 
-### Option 3: Desktop App
+### Option 2: Desktop App
 
-Download from [GitHub Releases](https://github.com/negrin22899/browser-ai-bridge/releases):
+Download from [GitHub Release 1.2.5](https://github.com/negrin22899/browser-ai-bridge/releases/tag/v1.2.5):
 - Windows: `.exe` installer
 - macOS: `.dmg` installer
 - Linux: `.AppImage`

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { setApiPort } from '../lib/api';
 
 export interface BrowserInfo {
   id: 'chrome' | 'edge' | 'brave' | 'opera' | 'vivaldi' | 'chromium';
@@ -8,7 +9,34 @@ export interface BrowserInfo {
   installed: boolean;
 }
 
+export interface AiConnection {
+  mode: 'api' | 'managed' | 'cdp';
+  provider: string;
+  browser: string;
+  format: 'openai' | 'anthropic' | 'google';
+  baseUrl: string;
+  model: string;
+  noKey: boolean;
+  cdpUrl: string;
+  tabUrl: string;
+  tabId?: string;
+  customSiteJson: string;
+}
+export interface ChatTab { id: string; title: string; url: string }
 interface ElectronAPI {
+  chooseWorkspace: () => Promise<string | null>;
+  applySettings: (settings: any) => Promise<{ success: boolean; error?: string }>;
+  cancelAiConnection: () => Promise<{ success: boolean }>;
+  getAiConnection: () => Promise<{ config: AiConnection | null; hasApiKey: boolean; keyPersistent: boolean; loginOpen: boolean; loginError?: string }>;
+  connectAi: (config: AiConnection & { apiKey?: string; clearKey?: boolean; workspace?: string }) => Promise<{ success: boolean; error?: string; model?: string; config?: AiConnection }>;
+  loginAi: (config: AiConnection) => Promise<{ success: boolean; error?: string }>;
+  checkLoginChat: (workspace?: string) => Promise<{ success: boolean; error?: string; model?: string; config?: AiConnection }>;
+  openAiInBrowser: (config: AiConnection) => Promise<{ success: boolean; error?: string }>;
+  listAiTabs: (endpoint: string) => Promise<{ success: boolean; error?: string; tabs?: ChatTab[] }>;
+  testAiConnection: (prompt?: string) => Promise<{ success: boolean; error?: string; response?: string }>;
+  discoverAiBrowser: (config: AiConnection) => Promise<{ success: boolean; error?: string; chats?: (ChatTab & { endpoint: string })[]; selected?: (ChatTab & { endpoint: string }) | null }>;
+  minimizeAiBrowser: () => Promise<{ success: boolean; error?: string }>;
+  backgroundAiBrowser: () => Promise<{ success: boolean; error?: string; mode?: string; model?: string; config?: AiConnection; response?: string; headlessError?: string }>;
   minimizeWindow: () => void;
   maximizeWindow: () => void;
   closeWindow: () => void;
@@ -16,6 +44,8 @@ interface ElectronAPI {
   minimizeToTray: () => void;
   startServer: (port?: number) => Promise<{ success: boolean; error?: string }>;
   stopServer: () => Promise<{ success: boolean }>;
+  /** Local API bearer token (in-memory only; never stored by the renderer). */
+  getApiToken: () => Promise<string | null>;
   getStatus: () => Promise<{
     chromeInstalled: boolean;
     nodeInstalled: boolean;
@@ -33,7 +63,7 @@ interface ElectronAPI {
     userDataExists: boolean;
   }>;
   openProviderSignin: (providerId: string) => Promise<{ success: boolean; url?: string; error?: string }>;
-  checkProviderStatus: (providerId: string) => Promise<{ connected: boolean; statusCode?: number; error?: string }>;
+  checkProviderStatus: (providerId: string) => Promise<{ connected: boolean; signedIn?: boolean; email?: string; statusCode?: number; error?: string }>;
   getDetectedProviders: () => Promise<Array<{ id: string; name: string; type: string; status: string }>>;
   loadSettings: () => Promise<any>;
   saveSettings: (settings: any) => Promise<boolean>;
@@ -41,10 +71,10 @@ interface ElectronAPI {
   listBrowsers: () => Promise<Array<BrowserInfo>>;
   detectInstalledBrowsers: () => Promise<Array<BrowserInfo>>;
   setActiveProvider: (id: string) => Promise<{ success: boolean; error?: string; provider?: string }>;
-  onServerStatus: (callback: (status: { running: boolean; port?: number }) => void) => void;
+  onServerStatus: (callback: (status: { running: boolean; port?: number }) => void) => () => void;
   onAppStatus: (callback: (status: any) => void) => void;
-  onWindowMaximized: (callback: (maximized: boolean) => void) => void;
-  onUpdateStatus: (callback: (status: any) => void) => void;
+  onWindowMaximized: (callback: (maximized: boolean) => void) => () => void;
+  onUpdateStatus: (callback: (status: any) => void) => () => void;
   removeAllListeners: (channel: string) => void;
 }
 
@@ -75,7 +105,7 @@ export function useElectron() {
     // wrong for a beat before getStatus() resolves.
     api.loadSettings?.().then((s) => {
       const p = s?.general?.serverPort ?? s?.serverPort;
-      if (typeof p === 'number' && p > 0) setServerPort(p);
+      if (typeof p === 'number' && p > 0) { setServerPort(p); setApiPort(p); }
     }).catch(() => {});
 
     // Get initial status
@@ -83,16 +113,18 @@ export function useElectron() {
       setServerRunning(status.serverRunning);
       if (status.port) {
         setServerPort(status.port);
+        setApiPort(status.port);
         (window as any).__babPort = status.port;
       }
       setIsReady(true);
     });
 
     // Listen for server status changes
-    api.onServerStatus((status) => {
+    const offServer = api.onServerStatus((status) => {
       setServerRunning(status.running);
       if (status.port) {
         setServerPort(status.port);
+        setApiPort(status.port);
         (window as any).__babPort = status.port;
       }
     });
@@ -113,20 +145,18 @@ export function useElectron() {
     poll();
 
     // Listen for window maximize state
-    api.onWindowMaximized((maximized) => {
+    const offMaximized = api.onWindowMaximized((maximized) => {
       setIsMaximized(maximized);
     });
 
     // Listen for update status
-    api.onUpdateStatus((status) => {
+    const offUpdate = api.onUpdateStatus((status) => {
       setUpdateStatus(status);
     });
 
     return () => {
       clearInterval(pollTimer);
-      api.removeAllListeners('server-status');
-      api.removeAllListeners('window-maximized');
-      api.removeAllListeners('update-status');
+      offServer(); offMaximized(); offUpdate();
     };
   }, []);
 

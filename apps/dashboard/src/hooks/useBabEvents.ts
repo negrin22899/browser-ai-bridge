@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+import { authHeaders, getApiBaseUrl } from '../lib/api';
 
 interface BabEvent {
   type: string;
@@ -9,40 +8,72 @@ interface BabEvent {
 
 /**
  * Subscribe to the live event stream (SSE) from the BAB server.
- * Reconnects automatically when the server restarts.
+ *
+ * Implemented with `fetch` instead of `EventSource` because the API requires
+ * `Authorization: Bearer <token>` and EventSource cannot send headers — and the
+ * token must never travel in the URL. Reconnects automatically when the server
+ * restarts.
  */
 export function useBabEvents(onEvent: (type: string, data: unknown) => void): void {
   const handlerRef = useRef(onEvent);
   handlerRef.current = onEvent;
 
   useEffect(() => {
-    let source: EventSource | null = null;
     let closed = false;
+    let controller: AbortController | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const connect = () => {
+    const connect = async () => {
       if (closed) return;
 
-      source = new EventSource(`${API_BASE}/v1/events`);
+      controller = new AbortController();
+      try {
+        const response = await fetch(`${getApiBaseUrl()}/v1/events`, {
+          headers: { Accept: 'text/event-stream', ...authHeaders() },
+          signal: controller.signal,
+        });
 
-      source.onmessage = (event) => {
-        try {
-          const parsed = JSON.parse(event.data) as BabEvent;
-          if (parsed && typeof parsed.type === 'string') {
-            handlerRef.current(parsed.type, parsed.data);
+        if (!response.ok || !response.body) {
+          throw new Error(`Event stream failed: ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!closed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+
+          let separator: number;
+          while ((separator = buffer.indexOf('\n\n')) >= 0) {
+            const rawEvent = buffer.slice(0, separator);
+            buffer = buffer.slice(separator + 2);
+
+            const dataLine = rawEvent
+              .split('\n')
+              .find((line) => line.startsWith('data:'));
+            if (!dataLine) continue;
+
+            try {
+              const parsed = JSON.parse(dataLine.slice(5).trim()) as BabEvent;
+              if (parsed && typeof parsed.type === 'string') {
+                handlerRef.current(parsed.type, parsed.data);
+              }
+            } catch {
+              // Ignore malformed messages.
+            }
           }
-        } catch {
-          // Ignore malformed messages.
         }
-      };
+      } catch {
+        // Aborted (unmount) or the server went away; retry below.
+      }
 
-      source.onerror = () => {
-        source?.close();
-        source = null;
-        if (!closed) {
-          retryTimer = setTimeout(connect, 2000);
-        }
-      };
+      if (!closed) {
+        retryTimer = setTimeout(connect, 2000);
+      }
     };
 
     connect();
@@ -50,7 +81,7 @@ export function useBabEvents(onEvent: (type: string, data: unknown) => void): vo
     return () => {
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);
-      source?.close();
+      controller?.abort();
     };
   }, []);
 }

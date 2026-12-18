@@ -6,7 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
-    "test": "vitest run",
+    "test": "vitest run src",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "clean": "rm -rf dist"
@@ -17,13 +17,11 @@
     "@bab/prompt-engine": "*",
     "@bab/runtime": "*",
     "hono": "^4.0.0",
-    "@hono/node-server": "^1.0.0"
+    "@hono/node-server": "^2.1.11"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
-    "vitest": "^3.0.0",
+    "vitest": "^4.1.12",
     "tsx": "^4.0.0"
   }
 }
-
-

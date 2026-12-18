@@ -23,6 +23,10 @@ const MESSAGES: Record<ApiErrorCode, { en: string; ru: string }> = {
     en: 'The request was rejected by the server.',
     ru: 'Сервер отклонил запрос.',
   },
+  UNAUTHORIZED: {
+    en: 'The API token is missing or wrong. Restart the server and reopen this window (or copy the token from the tray menu).',
+    ru: 'Токен API отсутствует или неверен. Перезапусти сервер и открой окно заново (или скопируй токен из меню в трее).',
+  },
   SERVER_ERROR: {
     en: 'Server error. Check the log or restart the server.',
     ru: 'Ошибка на сервере. Посмотри лог или перезапусти сервер.',

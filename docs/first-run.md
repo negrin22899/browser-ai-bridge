@@ -15,7 +15,7 @@ cd browser-ai-bridge
 npm run setup
 ```
 
-Or download the desktop app from [GitHub Releases](https://github.com/negrin22899/browser-ai-bridge/releases).
+Or download the desktop app from [GitHub Release 1.2.5](https://github.com/negrin22899/browser-ai-bridge/releases/tag/v1.2.5).
 
 ---
 

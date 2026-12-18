@@ -19,6 +19,7 @@ import { PermissionBroker, type PendingPermissionRequest } from './permission-br
 
 export interface RuntimeConfig {
   workingDirectory: string;
+  shell?: string;
   permissions: {
     mode: 'scope' | 'ask-always' | 'policy';
     defaultScope: ToolScope;
@@ -96,6 +97,7 @@ export class Runtime implements IRuntime {
       return;
     }
 
+    this.permissionBroker.denyAll('runtime_stopped');
     this.auditLogger.clear('runtime');
     this.started = false;
   }
@@ -205,6 +207,7 @@ export class Runtime implements IRuntime {
       workingDirectory: this.config.workingDirectory,
       scope: this.config.permissions.defaultScope,
       env: {},
+      shell: this.config.shell,
     };
 
     return this.tools.execute(name, params, context);

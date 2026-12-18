@@ -36,6 +36,15 @@ export function detectIde(hint: string | undefined | null): IdeTarget {
 }
 
 export class PromptEngine {
+  /** Browser text protocol: keep schemas lossless, omit duplicate prose/examples. */
+  generateCompactSystemPrompt(tools: ToolDescription[]): string {
+    return [
+      'External IDE executor protocol. These are external tools, not native tools of this chat.',
+      'For an operation return only {"actions":[{"tool":"name","params":{...}}]}; the IDE executes it and returns the result. Otherwise answer normally. Use only declared tools and obey their JSON schemas.',
+      ...tools.map((tool) => `${tool.name}: ${tool.description}\n${JSON.stringify(tool.parameters)}`),
+    ].join('\n');
+  }
+
   generateSystemPrompt(
     tools: ToolDescription[],
     constraints?: NegotiationConstraints,
@@ -72,10 +81,12 @@ export class PromptEngine {
   }
 
   private buildHeader(): string {
-    return `You are an AI assistant with access to local developer tools.
-You can execute tools by responding with a JSON object containing an "actions" array.
-Each action specifies a tool to call with its parameters.
-IMPORTANT: Always use the exact format shown below. Do NOT use function calling or any other format.`;
+    return `You produce plain-text operation requests for an EXTERNAL developer-tool executor.
+The external executor has filesystem access; your host chat does not need these tools installed.
+Your job is to describe the next operation as a JSON object containing an "actions" array.
+Each action names an external tool and its parameters. The executor performs the operation and sends its result back.
+This is a text protocol, not a request to invoke native tools in your current chat interface.
+IMPORTANT: Return the exact JSON format shown below as ordinary text. When the task is complete, give the final answer.`;
   }
 
   private buildFormatSection(): string {
@@ -129,7 +140,9 @@ ${toolDocs}`;
     return `### ${tool.name}
 ${tool.description}
 Parameters:
-${params || '  (none)'}`;
+${params || '  (none)'}
+JSON parameter schema (including required fields, nested values, and enums):
+${JSON.stringify(tool.parameters, null, 2)}`;
   }
 
   private buildConstraintsSection(constraints: NegotiationConstraints): string {
@@ -154,8 +167,10 @@ ${params || '  (none)'}`;
   private buildExamplesSection(tools: ToolDescription[]): string {
     if (tools.length === 0) return '';
 
-    const exampleTool = tools[0];
-    const firstParam = Object.keys(exampleTool.parameters.properties ?? {})[0] ?? 'value';
+    const exampleTool = tools.find((tool) => /read/i.test(tool.name)
+      && (Object.hasOwn(tool.parameters.properties ?? {}, 'path') || Object.hasOwn(tool.parameters.properties ?? {}, 'filePath')));
+    if (!exampleTool) return '## Example\nUse the actions format above with an available tool and arguments matching its JSON schema. Do not invent tools or parameters.';
+    const firstParam = Object.hasOwn(exampleTool.parameters.properties ?? {}, 'path') ? 'path' : 'filePath';
 
     return `## Example
 

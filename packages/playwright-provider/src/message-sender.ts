@@ -52,15 +52,8 @@ export class MessageSender {
   }
 
   private async waitForInput(session: BrowserSession): Promise<void> {
-    for (const selector of this.inputSelectors) {
-      try {
-        await session.waitForSelector(selector, 5000);
-        return;
-      } catch {
-        // Try next selector
-      }
-    }
-    throw new Error('Input field not found');
+    try { await Promise.any(this.inputSelectors.map((selector) => session.waitForSelector(selector, 10000))); }
+    catch { throw new Error('Input field not found'); }
   }
 
   private async typeIntoFirst(session: BrowserSession, message: string): Promise<void> {
@@ -82,24 +75,33 @@ export class MessageSender {
   }
 
   private async clickSend(session: BrowserSession): Promise<void> {
-    for (const selector of this.sendButtonSelectors) {
-      try {
-        const element = await session.$(selector);
-        if (!element) continue;
+    const deadline = Date.now() + 10000;
+    let foundButton = false;
+    do {
+      for (const selector of this.sendButtonSelectors) {
+        try {
+          const element = await session.$(selector);
+          if (!element) continue;
 
-        const visible = await element.isVisible().catch(() => false);
-        const enabled = await element
-          .evaluate((el) => !(el as HTMLElement).hasAttribute('disabled'))
-          .catch(() => true);
+          const visible = await element.isVisible().catch(() => false);
+          if (visible) foundButton = true;
+          const enabled = await element
+            .evaluate((el) => !(el as HTMLElement).hasAttribute('disabled') && (el as HTMLElement).getAttribute('aria-disabled') !== 'true')
+            .catch(() => true);
 
-        if (visible && enabled) {
-          await session.click(selector);
-          return;
+          if (visible && enabled) {
+            await session.click(selector);
+            return;
+          }
+        } catch {
+          // Try next selector
         }
-      } catch {
-        // Try next selector
       }
-    }
+      // Filling a rich-text composer may enable Send asynchronously. Enter
+      // while it is disabled can insert a newline and silently leave it unsent.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+    if (foundButton) throw new Error('Send button did not become ready; message was not submitted');
 
     // Fallback: most chat UIs submit on Enter.
     await session.pressKey('Enter');

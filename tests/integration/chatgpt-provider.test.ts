@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createServer } from '@bab/api';
+import { createServer, LocalAuth } from '@bab/api';
 import { EventBus, Logger, SessionManager, ProviderManager } from '@bab/core';
 import { Runtime } from '@bab/runtime';
 import { PromptEngine } from '@bab/prompt-engine';
@@ -82,6 +82,7 @@ describe('Integration: OpenCode → Bridge → ChatGPT → Response', () => {
         sessionManager,
         logger,
         promptEngine,
+        localAuth: LocalAuth.disabled(),
       });
     } catch (error) {
       console.warn('Skipping ChatGPT integration test:', error);

@@ -117,9 +117,9 @@ describe('Team Mode (RBAC)', () => {
     expect(res.status).toBe(200);
   });
 
-  it('accepts a token via query param (for EventSource)', async () => {
+  it('ignores a key passed in the query string (tokens must use the header)', async () => {
     const res = await app.request(`/v1/providers?token=${ADMIN_KEY}`);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 
   it('isolates sessions between members', async () => {

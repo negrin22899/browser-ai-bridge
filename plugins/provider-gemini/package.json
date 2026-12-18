@@ -15,7 +15,16 @@
           "id": "gemini",
           "name": "Google Gemini",
           "type": "browser",
-          "capabilities": ["streaming", "images", "files", "thinking", "webSearch", "markdown", "codeGeneration", "multiModal"]
+          "capabilities": [
+            "streaming",
+            "images",
+            "files",
+            "thinking",
+            "webSearch",
+            "markdown",
+            "codeGeneration",
+            "multiModal"
+          ]
         }
       ]
     }
@@ -31,6 +40,6 @@
   },
   "devDependencies": {
     "typescript": "^5.6.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   }
 }

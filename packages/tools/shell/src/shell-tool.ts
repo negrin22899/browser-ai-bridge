@@ -18,13 +18,23 @@ export class ShellExecTool implements Tool {
 
   async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     const command = params.command as string;
-    const timeout = (params.timeout as number) ?? 30000;
+    const requestedTimeout = Number(params.timeout ?? context.scope.maxExecutionTime);
+    const timeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+      ? Math.min(requestedTimeout, context.scope.maxExecutionTime) : context.scope.maxExecutionTime;
+    const shell = context.shell === 'powershell' ? (process.platform === 'win32' ? 'powershell.exe' : 'pwsh')
+      : context.shell === 'cmd' ? 'cmd.exe' : context.shell === 'system' ? undefined : context.shell;
+    const inheritedEnv: Record<string, string> = {};
+    for (const key of ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'WINDIR', 'COMSPEC', 'ComSpec', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'LANG', 'TERM']) {
+      if (process.env[key]) inheritedEnv[key] = process.env[key]!;
+    }
 
     try {
       const { stdout, stderr } = await execAsync(command, {
         cwd: context.workingDirectory,
         timeout,
-        env: { ...process.env, ...context.env },
+        env: { ...inheritedEnv, ...context.env },
+        shell,
+        windowsHide: true,
       });
 
       return {

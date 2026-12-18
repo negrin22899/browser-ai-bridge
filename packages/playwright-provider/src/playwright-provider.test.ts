@@ -2,19 +2,26 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PlaywrightProvider } from './playwright-provider.js';
 import { ProviderBlockError } from './stream-parsers.js';
 import type { PlaywrightAdapter } from './playwright-adapter.js';
+import { chromium } from 'playwright-core';
 
 // Mock Playwright so connect() resolves without a real browser
 vi.mock('playwright-core', () => ({
   chromium: {
     connectOverCDP: vi.fn().mockResolvedValue({ close: vi.fn() }),
+    launch: vi.fn().mockResolvedValue({ close: vi.fn() }),
+    launchPersistentContext: vi.fn().mockResolvedValue({
+      close: vi.fn(), pages: () => [], newPage: vi.fn(),
+    }),
   },
 }));
 
 function createMockAdapter(): PlaywrightAdapter {
   const session = {
     id: 'session-1',
+    isActive: true,
     url: 'https://test.com',
     close: vi.fn().mockResolvedValue(undefined),
+    detach: vi.fn().mockResolvedValue(undefined),
   };
 
   return {
@@ -25,6 +32,7 @@ function createMockAdapter(): PlaywrightAdapter {
     createSession: vi.fn().mockResolvedValue(session),
     waitForReady: vi.fn().mockResolvedValue(undefined),
     sendMessage: vi.fn().mockResolvedValue(undefined),
+    getConversationMarker: vi.fn().mockResolvedValue('verified-chat'),
     readResponse: vi.fn().mockResolvedValue('Test response'),
     streamResponse: vi.fn().mockImplementation(async function* () {
       yield 'Test response';
@@ -40,7 +48,7 @@ describe('PlaywrightProvider', () => {
 
   beforeEach(() => {
     adapter = createMockAdapter();
-    provider = new PlaywrightProvider({
+    provider = new PlaywrightProvider({ executablePath: 'mock-browser',
       id: 'test-provider',
       name: 'Test Provider',
       adapter,
@@ -74,6 +82,50 @@ describe('PlaywrightProvider', () => {
   });
 
   describe('Connection', () => {
+    it('reports connecting while a slow page is still loading', async () => {
+      let finish!: (value: any) => void;
+      vi.mocked(adapter.createSession).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      const pending = provider.connect();
+      await vi.waitFor(() => expect(adapter.createSession).toHaveBeenCalled());
+      expect(await provider.health()).toEqual({ healthy: false, details: { status: 'connecting' } });
+      finish({ id: 'ready' });
+      await pending;
+      expect(provider.status).toBe('connected');
+    });
+    it('managed mode never attaches to the everyday browser', async () => {
+      vi.mocked(chromium.connectOverCDP).mockClear();
+      const custom = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'custom', name: 'Custom', adapter,
+        connectionMode: 'managed', userDataDir: 'dedicated-profile', headless: true });
+      await custom.connect();
+      expect(chromium.connectOverCDP).not.toHaveBeenCalled();
+      expect(chromium.launchPersistentContext).toHaveBeenCalledWith('dedicated-profile', expect.objectContaining({ headless: true }));
+    });
+
+    it('CDP disconnect detaches the session without closing the borrowed page', async () => {
+      const custom = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'custom', name: 'Custom', adapter,
+        connectionMode: 'cdp', cdpUrl: 'http://localhost:9333' });
+      await custom.connect();
+      const session = custom.getSession()!;
+      await custom.disconnect();
+      expect(session.detach).toHaveBeenCalled();
+      expect(session.close).not.toHaveBeenCalled();
+      expect(adapter.close).toHaveBeenCalledWith(true);
+    });
+    it('uses the configured CDP port', async () => {
+      const custom = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'custom', name: 'Custom', adapter, cdpPort: 9333 });
+      await custom.connect();
+      expect(chromium.connectOverCDP).toHaveBeenCalledWith('http://127.0.0.1:9333');
+    });
+
+    it('honors a visible isolated browser without attaching to an existing profile', async () => {
+      vi.mocked(chromium.connectOverCDP).mockClear();
+      const custom = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'custom', name: 'Custom', adapter,
+        useExistingProfile: false, headless: false });
+      await custom.connect();
+      expect(chromium.connectOverCDP).not.toHaveBeenCalled();
+      expect(chromium.launch).toHaveBeenCalledWith(expect.objectContaining({ headless: false }));
+    });
+
     it('should connect to browser', async () => {
       await provider.connect();
 
@@ -108,6 +160,16 @@ describe('PlaywrightProvider', () => {
   });
 
   describe('Streaming', () => {
+    it('shares confirmed context between JSON and SSE turns without repeating setup', async () => {
+      await provider.connect();
+      const messages = [{ role: 'system' as const, content: 'Keep project constraints' }, { role: 'user' as const, content: 'First request' }];
+      await provider.send({ model: 'test', messages });
+      for await (const _chunk of provider.stream({ model: 'test', messages: [...messages,
+        { role: 'assistant', content: 'Test response' }, { role: 'user', content: 'Second request' },
+      ] })) { /* consume complete stream */ }
+      expect(adapter.sendMessage).toHaveBeenLastCalledWith(expect.anything(), 'Second request', undefined);
+      expect((await provider.health()).details?.promptDelivery).toMatchObject({ mode: 'delta' });
+    });
     it('should stream response', async () => {
       await provider.connect();
 
@@ -143,7 +205,7 @@ describe('PlaywrightProvider', () => {
         ),
       } as unknown as PlaywrightAdapter;
 
-      const blocked = new PlaywrightProvider({ id: 'blocked', name: 'Blocked', adapter: blockAdapter });
+      const blocked = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'blocked', name: 'Blocked', adapter: blockAdapter });
       await blocked.connect();
 
       await expect(
@@ -167,7 +229,7 @@ describe('PlaywrightProvider', () => {
           .mockResolvedValueOnce('Recovered'),
       } as unknown as PlaywrightAdapter;
 
-      const provider2 = new PlaywrightProvider({ id: 'p2', name: 'P2', adapter: blockAdapter });
+      const provider2 = new PlaywrightProvider({ executablePath: 'mock-browser', id: 'p2', name: 'P2', adapter: blockAdapter });
       await provider2.connect();
 
       await expect(

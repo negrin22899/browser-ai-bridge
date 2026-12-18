@@ -4,7 +4,33 @@
  * Connects to the real BAB API server.
  */
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+let API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+export function getApiBaseUrl(): string { return API_BASE; }
+export function setApiPort(port: number): void {
+  if (Number.isInteger(port) && port > 0 && port <= 65535) API_BASE = `http://127.0.0.1:${port}`;
+}
+
+/**
+ * Bearer token of this bridge instance.
+ *
+ * Held in memory only: it is fetched from the Electron main process (or, in a
+ * plain browser dev session, from VITE_BAB_TOKEN). It is never written to
+ * localStorage, cookies or the URL.
+ */
+let authToken: string | null = null;
+
+export function setApiToken(token: string | null): void {
+  authToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getApiToken(): string | null {
+  return authToken;
+}
+
+/** Authorization header for raw fetch/SSE calls outside `request()`. */
+export function authHeaders(): Record<string, string> {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+}
 
 export type ApiErrorCode =
   | 'SERVER_DOWN'
@@ -12,6 +38,7 @@ export type ApiErrorCode =
   | 'PROVIDER_NOT_SIGNED_IN'
   | 'RATE_LIMITED'
   | 'BAD_REQUEST'
+  | 'UNAUTHORIZED'
   | 'SERVER_ERROR'
   | 'UNKNOWN';
 
@@ -28,6 +55,7 @@ export class ApiError extends Error {
 
 function classifyErrorPayload(status: number, msg: string): ApiErrorCode {
   const m = (msg || '').toLowerCase();
+  if (status === 401) return 'UNAUTHORIZED';
   if (status === 429) return 'RATE_LIMITED';
   if (status === 400) return 'BAD_REQUEST';
   if (status === 503 || m.includes('no provider available')) return 'NO_PROVIDER';
@@ -45,6 +73,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...authHeaders(),
         ...options?.headers,
       },
     });
@@ -212,7 +241,7 @@ export const api = {
 
   async exportSession(id: string, format: 'markdown' | 'json'): Promise<string> {
     const url = `${API_BASE}/v1/sessions/${id}/export?format=${format}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: authHeaders() });
     if (!response.ok) {
       throw new Error(`Export failed: ${response.status}`);
     }
@@ -252,7 +281,7 @@ export const api = {
     const url = `${API_BASE}/v1/chat/completions`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(request_body),
     });
     if (!res.ok) {
@@ -272,7 +301,7 @@ export const api = {
     try {
       response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ ...request_body, stream: true }),
       });
     } catch {
@@ -318,7 +347,7 @@ export const api = {
   // Metrics
   async getMetrics(): Promise<string> {
     const url = `${API_BASE}/metrics`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: authHeaders() });
     return response.text();
   },
 

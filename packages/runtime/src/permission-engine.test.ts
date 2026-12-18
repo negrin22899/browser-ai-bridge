@@ -63,7 +63,7 @@ describe('PermissionEngine', () => {
 
   describe('Confirm rules (write/modify operations)', () => {
     it('should deny fs.write without permission', async () => {
-      const result = await engine.check('fs.write', { path: '/test', content: 'data' }, createContext());
+      const result = await engine.check('fs.write', { path: '/home/user/projects/test', content: 'data' }, createContext());
       expect(result.allowed).toBe(false);
       expect(result).toHaveProperty('reason', 'not_granted');
     });
@@ -133,6 +133,18 @@ describe('PermissionEngine', () => {
   });
 
   describe('Scope validation', () => {
+    it('rejects a sibling directory with the same name prefix', async () => {
+      const result = await engine.check('fs.read', { path: '/home/user/projects-other/secret' }, createContext());
+      expect(result.allowed).toBe(false);
+    });
+    it('rejects an out-of-scope write before requesting confirmation', async () => {
+      const result = await engine.check('fs.write', { path: '/outside/data' }, createContext());
+      expect(result).toHaveProperty('reason', 'scope_violation');
+    });
+    it('resolves relative paths within the selected workspace', async () => {
+      expect((await engine.check('fs.read', { path: 'src/file.ts' }, createContext())).allowed).toBe(true);
+      expect((await engine.check('fs.read', { path: '../outside.txt' }, createContext())).allowed).toBe(false);
+    });
     it('deny fs.read outside allowed paths', async () => {
       // fs.read is auto-approved, but scope validation still applies
       const result = await engine.check('fs.read', { path: '/etc/passwd' }, createContext());

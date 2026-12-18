@@ -7,3 +7,14 @@ node_modules
 docs
 *.md
 .DS_Store
+tmp
+**/release
+.env
+.env.*
+**/.env
+**/.env.*
+.bab-custom-profile
+bab-cdp-profile
+.browser-ai-bridge
+**/auth-cookies.json
+**/api-token

@@ -1,5 +1,8 @@
 # Browser AI Bridge — Быстрый старт
 
+> Для версии 1.2.5 используйте [актуальную инструкцию по трём способам подключения](./HYBRID.md).
+> Ниже сохранено описание прежнего браузерного сценария; оно не подтверждает разрешённость автоматизации сторонних сервисов.
+
 **Используйте AI в вашем редакторе кода — без API ключей!**
 
 ---
@@ -21,29 +24,17 @@ Browser AI Bridge (BAB) позволяет использовать AI асси�
 
 ### Вариант 1: Десктоп приложение (Для начинающих)
 
-Скачайте с [GitHub Releases](https://github.com/negrin22899/browser-ai-bridge/releases):
+Скачайте с [GitHub Releases](https://github.com/negrin22899/browser-ai-bridge/releases/tag/v1.2.5):
 
 | Платформа | Скачать |
 |-----------|---------|
-| Windows | [Скачать .exe](https://github.com/negrin22899/browser-ai-bridge/releases/latest) |
-| macOS | [Скачать .dmg](https://github.com/negrin22899/browser-ai-bridge/releases/latest) |
-| Linux | [Скачать .AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/latest) |
+| Windows x64 | [.exe](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-win-x64.exe) |
+| macOS (Apple Silicon) | [.dmg](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-mac-arm64.dmg) |
+| Linux x64 | [.AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x64.AppImage) |
 
 Установите и откройте приложение. Готово!
 
-### Вариант 2: Быстрая настройка CLI
-
-```bash
-npx browser-ai-bridge init
-```
-
-Эта команда:
-1. Проверит системные требования
-2. Установит зависимости
-3. Соберёт проект
-4. Покажет URL API для вашего IDE
-
-### Вариант 3: Клонирование и настройка
+### Вариант 2: Клонирование и настройка
 
 ```bash
 git clone https://github.com/negrin22899/browser-ai-bridge.git

@@ -37,6 +37,14 @@ export class ResponseReader {
   private pollInterval: number;
   private isCancelled: (() => boolean) | null;
   private cachedSelector: string | null = null;
+  private baseline: Map<string, { count: number; text: string }> | null = null;
+
+  async captureBaseline(session: BrowserSession): Promise<void> {
+    this.baseline = new Map();
+    for (const selector of [...this.responseSelectors, ...this.ariaLiveSelectors]) {
+      this.baseline.set(selector, await this.readCandidate(session, selector));
+    }
+  }
 
   constructor(options: ResponseReaderOptions) {
     this.responseSelectors = toSelectorList(options.responseSelectors);
@@ -54,11 +62,14 @@ export class ResponseReader {
     const startTime = Date.now();
     let lastContent = '';
     let stableCount = 0;
+    const baseline = this.baseline;
+    this.baseline = null;
 
     while (Date.now() - startTime < this.timeout) {
       if (this.isCancelled?.()) {
         throw new Error('Request cancelled');
       }
+      if (!session.isActive) throw new Error('Chat tab closed while waiting for a response');
 
       if (this.loadingSelectors.length > 0) {
         const isLoading = await this.isLoading(session);
@@ -69,7 +80,7 @@ export class ResponseReader {
         }
       }
 
-      const content = await this.getLatestResponse(session);
+      const content = await this.getLatestResponse(session, baseline);
 
       if (content === lastContent && content.length > 0) {
         stableCount++;
@@ -87,7 +98,15 @@ export class ResponseReader {
     throw new Error('Response timeout');
   }
 
-  async getLatestResponse(session: BrowserSession): Promise<string> {
+  async getLatestResponse(session: BrowserSession, baseline: Map<string, { count: number; text: string }> | null = null): Promise<string> {
+    if (baseline) {
+      for (const selector of [...this.responseSelectors, ...this.ariaLiveSelectors]) {
+        const current = await this.readCandidate(session, selector);
+        const previous = baseline.get(selector);
+        if (current.text && (!previous || current.count > previous.count || current.text !== previous.text)) return current.text;
+      }
+      return '';
+    }
     // 1. Cached selector from a previous successful poll.
     if (this.cachedSelector) {
       const text = await this.readLastFromSelector(session, this.cachedSelector);
@@ -118,7 +137,7 @@ export class ResponseReader {
     return '';
   }
 
-  async getAllResponses(session: BrowserSession): Promise<string[]> {
+  async getAllResponses(session: BrowserSession, deduplicate = true): Promise<string[]> {
     const responses: string[] = [];
 
     for (const selector of this.responseSelectors) {
@@ -127,7 +146,7 @@ export class ResponseReader {
         for (const element of elements) {
           const text = (await element.textContent()) ?? '';
           const trimmed = text.trim();
-          if (trimmed && !responses.includes(trimmed)) {
+          if (trimmed && (!deduplicate || !responses.includes(trimmed))) {
             responses.push(trimmed);
           }
         }
@@ -140,15 +159,19 @@ export class ResponseReader {
   }
 
   private async readLastFromSelector(session: BrowserSession, selector: string): Promise<string> {
+    return (await this.readCandidate(session, selector)).text;
+  }
+
+  private async readCandidate(session: BrowserSession, selector: string): Promise<{ count: number; text: string }> {
     try {
       const elements = await session.$$(selector);
-      if (elements.length === 0) return '';
+      if (elements.length === 0) return { count: 0, text: '' };
 
       const lastElement = elements[elements.length - 1];
       const text = (await lastElement.textContent()) ?? '';
-      return text.trim();
+      return { count: elements.length, text: text.trim() };
     } catch {
-      return '';
+      return { count: 0, text: '' };
     }
   }
 
@@ -170,44 +193,13 @@ export class ResponseReader {
   }
 
   /**
-   * Stream response chunks as they are generated.
-   * Yields new content as it appears in the response element.
+   * DOM fallback for a streaming request. Native network streams are handled
+   * by the provider; this path yields only the complete fresh DOM answer.
    */
   async *streamResponse(session: BrowserSession): AsyncIterable<string> {
-    this.cachedSelector = null;
-    const startTime = Date.now();
-    let lastContent = '';
-    let stableCount = 0;
-    let yieldedUpTo = 0;
-
-    // Wait for response to start
-    await this.wait(500);
-
-    while (Date.now() - startTime < this.timeout) {
-      if (this.isCancelled?.()) {
-        throw new Error('Request cancelled');
-      }
-
-      const content = await this.getLatestResponse(session);
-
-      if (content.length > yieldedUpTo) {
-        const newContent = content.slice(yieldedUpTo);
-        yieldedUpTo = content.length;
-        yield newContent;
-      }
-
-      if (content === lastContent && content.length > 0) {
-        stableCount++;
-        if (stableCount >= 3) {
-          return;
-        }
-      } else {
-        stableCount = 0;
-        lastContent = content;
-      }
-
-      await this.wait(this.pollInterval);
-    }
+    // Native SSE provides token streaming when available. The DOM fallback
+    // buffers a complete fresh answer; old DOM content is never a new delta.
+    yield await this.waitForResponse(session);
   }
 
   private wait(ms: number): Promise<void> {

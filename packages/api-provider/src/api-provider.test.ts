@@ -62,6 +62,42 @@ describe('ApiProvider', () => {
     await expect(provider.connect()).rejects.toThrow(/No API key/);
   });
 
+  it('connects to an explicit local endpoint without leaking environment credentials', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'cloud-secret');
+    try {
+      fetchMock.mockResolvedValue(new Response(JSON.stringify(openaiResponse())));
+      const provider = new ApiProvider({ id: 'local', format: 'openai',
+        baseUrl: 'http://127.0.0.1:11434/v1/', model: 'local-model', allowUnauthenticated: true });
+      await provider.connect();
+      await provider.send(baseRequest);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://127.0.0.1:11434/v1/chat/completions');
+      expect(init.headers.Authorization).toBeUndefined();
+      expect(JSON.parse(init.body).model).toBe('local-model');
+      expect((await provider.health()).healthy).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('requires an explicit compatible endpoint for keyless mode', () => {
+    expect(() => new ApiProvider({ id: 'local', format: 'openai', allowUnauthenticated: true }))
+      .toThrow(/explicit OpenAI-compatible/);
+  });
+
+  it('preserves streaming tool calls and their finish reason', async () => {
+    const delta = { tool_calls: [{ index: 0, id: 'call_1', type: 'function',
+      function: { name: 'fs.read', arguments: '{"path":"README.md"}' } }] };
+    const events = [{ choices: [{ index: 0, delta, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }];
+    fetchMock.mockResolvedValue(new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n'));
+    const provider = new ApiProvider({ id: 'local', format: 'openai', apiKey: 'test' });
+    await provider.connect();
+    const chunks = [];
+    for await (const chunk of provider.stream(baseRequest)) chunks.push(chunk);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0].choices[0].delta).toEqual(delta);
+    expect(chunks[1].choices[0].finish_reason).toBe('tool_calls');
+  });
+
   it('sends an OpenAI-compatible request with a Bearer token', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify(openaiResponse()), { status: 200 }));
     const provider = new ApiProvider({ id: 'openai', format: 'openai', apiKey: 'sk-test', baseUrl: 'https://api.openai.com/v1' });

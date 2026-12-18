@@ -70,10 +70,6 @@
 ## Установка
 
 ```bash
-# Быстрая настройка
-npx browser-ai-bridge init
-
-# Или клонирование
 git clone https://github.com/negrin22899/browser-ai-bridge.git
 cd browser-ai-bridge
 npm run setup

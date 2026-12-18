@@ -74,16 +74,9 @@ export class BrowserSession {
       throw new Error('Session not attached to a page');
     }
 
-    // Use JavaScript click to bypass element interception issues
-    // This is more reliable for modern web apps with overlays
-    await this.page.evaluate((sel) => {
-      const element = document.querySelector(sel);
-      if (element) {
-        (element as HTMLElement).click();
-        return true;
-      }
-      return false;
-    }, selector);
+    // Use a browser input event: modern composers can ignore untrusted DOM
+    // clicks. Playwright also waits until the button is actually actionable.
+    await this.page.locator(selector).click({ timeout: 10000 });
   }
 
   async fill(selector: string, value: string): Promise<void> {
@@ -113,11 +106,12 @@ export class BrowserSession {
     if (tagName === 'textarea' || tagName === 'input') {
       await this.page.fill(selector, text);
     } else if (isContentEditable) {
-      await el.click();
-      await this.page.keyboard.type(text);
+      // Filling dispatches one edit. Typing newline key presses can submit a
+      // chat composer repeatedly and split an IDE prompt into separate turns.
+      await el.fill(text);
     } else {
       await el.click();
-      await this.page.keyboard.type(text);
+      await this.page.keyboard.insertText(text);
     }
   }
 

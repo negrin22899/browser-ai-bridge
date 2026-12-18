@@ -6,7 +6,8 @@ import type {
 } from '@bab/protocol';
 import type { EventBus } from '@bab/core';
 import type { PermissionConfig } from '@bab/protocol';
-import { resolve, isAbsolute } from 'node:path';
+import { resolve, isAbsolute, relative, dirname, basename, join } from 'node:path';
+import { realpathSync, existsSync } from 'node:fs';
 
 export type PermissionMode = 'auto' | 'confirm' | 'deny';
 
@@ -85,6 +86,10 @@ export class PermissionEngine implements IPermissionEngine {
       this.eventBus.emit('permission.denied', { toolName, sessionId: context.sessionId });
       return denyResult;
     }
+
+    // A user confirmation cannot expand the project's filesystem boundary.
+    const boundary = this.validateScope(toolName, params, context.scope);
+    if (!boundary.valid) return { allowed: false, reason: 'scope_violation', suggestion: boundary.suggestion };
 
     // Check rules
     const rule = this.findRule(toolName);
@@ -241,14 +246,22 @@ export class PermissionEngine implements IPermissionEngine {
 
   private validateScope(toolName: string, params: Record<string, unknown>, scope: ToolScope): { valid: boolean; suggestion?: string } {
     // Validate path for fs tools
-    if (toolName.startsWith('fs.') && params.path) {
-      const rawPath = params.path as string;
+    if ((toolName.startsWith('fs.') || toolName.startsWith('git.')) && (params.path || params.cwd)) {
+      const rawPath = (params.path ?? params.cwd) as string;
       // Resolve relative paths against working directory
-      const resolvedPath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
+      const base = scope.allowedPaths[0] ?? process.cwd();
+      const canonical = (value: string): string => {
+        let parent = resolve(value);
+        const tail: string[] = [];
+        while (!existsSync(parent) && dirname(parent) !== parent) { tail.unshift(basename(parent)); parent = dirname(parent); }
+        try { return join(realpathSync(parent), ...tail); } catch { return resolve(value); }
+      };
+      const resolvedPath = canonical(isAbsolute(rawPath) ? rawPath : resolve(base, rawPath));
 
       const isAllowed = scope.allowedPaths.some((allowed) => {
-        const resolvedAllowed = isAbsolute(allowed) ? allowed : resolve(allowed);
-        return resolvedPath.startsWith(resolvedAllowed);
+        const resolvedAllowed = canonical(allowed);
+        const difference = relative(resolvedAllowed, resolvedPath);
+        return difference === '' || (!difference.startsWith('..') && !isAbsolute(difference));
       });
 
       if (!isAllowed) {

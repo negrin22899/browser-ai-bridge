@@ -17,6 +17,54 @@ import Settings from './pages/Settings';
 import ConnectionInfo from './pages/ConnectionInfo';
 import Wizard from './pages/Wizard';
 import { isElectron } from './hooks/useElectron';
+import { setApiToken, setApiPort } from './lib/api';
+
+/**
+ * Resolve the API token once, before any page starts calling the API.
+ *
+ * - Electron: the main process hands it over via IPC (kept encrypted at rest).
+ * - Browser dev session: VITE_BAB_TOKEN, so `npm run dashboard` keeps working.
+ *
+ * The token stays in memory; it is never persisted by the renderer.
+ */
+function ApiAuthGate({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      let token: string | null = null;
+
+      if (isElectron() && window.electronAPI?.getApiToken) {
+        try {
+          token = await window.electronAPI.getApiToken();
+          const settings = await window.electronAPI.loadSettings();
+          setApiPort(settings?.general?.serverPort ?? settings?.serverPort ?? 3000);
+        } catch {
+          token = null;
+        }
+      }
+
+      if (!token) {
+        const envToken = import.meta.env.VITE_BAB_TOKEN as string | undefined;
+        if (envToken) token = envToken;
+      }
+
+      if (!cancelled) {
+        setApiToken(token);
+        setReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!ready) return null;
+  return <>{children}</>;
+}
 
 function OnboardingGuard({ children }: { children: React.ReactNode }) {
   const [checked, setChecked] = useState(false);
@@ -85,9 +133,11 @@ function App() {
           <div className="h-screen flex flex-col text-text">
             <TitleBar />
             <div className="flex-1 min-h-0 overflow-hidden">
-              <OnboardingGuard>
-                <AppRoutes />
-              </OnboardingGuard>
+              <ApiAuthGate>
+                <OnboardingGuard>
+                  <AppRoutes />
+                </OnboardingGuard>
+              </ApiAuthGate>
             </div>
           </div>
         </Router>

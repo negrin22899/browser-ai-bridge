@@ -56,7 +56,7 @@ export class ChatGPTAdapter implements SiteAdapter {
           // Handle contenteditable divs
           const tagName = await input.evaluate(el => el.tagName.toLowerCase());
           if (tagName === 'div') {
-            await page.keyboard.type(message, { delay: 5 });
+            await input.fill(message);
           } else {
             await input.fill(message);
           }
@@ -76,6 +76,8 @@ export class ChatGPTAdapter implements SiteAdapter {
       'button[aria-label*="Send" i]',
       'button[aria-label*="Submit" i]',
       'form button[type="submit"]',
+      'button[type="submit"][aria-label="Отправить"]',
+      'button[type="submit"]',
     ];
 
     for (const selector of selectors) {
@@ -103,6 +105,8 @@ export class ChatGPTAdapter implements SiteAdapter {
       'div[data-message-author-role="assistant"]',
       '.agent-turn .markdown',
       '.assistant-message',
+      '[data-markdown-text-style="assistant-message"]',
+      '[data-dil-response]',
     ];
 
     for (const selector of selectors) {

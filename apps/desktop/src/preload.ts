@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+function subscribe(channel: string, callback: (value: any) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, value: any) => callback(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
   // ── Window controls ──────────────────────────────────────────
   minimizeWindow: () => ipcRenderer.send('window-minimize'),
@@ -14,6 +20,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ── Status ───────────────────────────────────────────────────
   getStatus: () => ipcRenderer.invoke('get-status'),
+
+  // ── API auth ─────────────────────────────────────────────────
+  // Local bearer token for the bridge API (never placed in a URL).
+  getApiToken: (): Promise<string | null> => ipcRenderer.invoke('get-api-token'),
 
   // ── Browser ──────────────────────────────────────────────────
   openChrome: (url: string) => ipcRenderer.invoke('open-chrome', url),
@@ -40,10 +50,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ── Active provider ──────────────────────────────────────────
   setActiveProvider: (id: string) => ipcRenderer.invoke('set-active-provider', id),
+  getAiConnection: () => ipcRenderer.invoke('get-ai-connection'),
+  connectAi: (config: any) => ipcRenderer.invoke('connect-ai', config),
+  loginAi: (config: any) => ipcRenderer.invoke('login-ai', config),
+  checkLoginChat: (workspace?: string) => ipcRenderer.invoke('check-login-chat', workspace),
+  openAiInBrowser: (config: any) => ipcRenderer.invoke('open-ai-in-browser', config),
+  listAiTabs: (endpoint: string) => ipcRenderer.invoke('list-ai-tabs', endpoint),
+  testAiConnection: (prompt?: string) => ipcRenderer.invoke('test-ai-connection', prompt),
+  discoverAiBrowser: (config: any) => ipcRenderer.invoke('discover-ai-browser', config),
+  minimizeAiBrowser: () => ipcRenderer.invoke('minimize-ai-browser'),
+  backgroundAiBrowser: () => ipcRenderer.invoke('background-ai-browser'),
+  cancelAiConnection: () => ipcRenderer.invoke('cancel-ai-connection'),
+  chooseWorkspace: () => ipcRenderer.invoke('choose-workspace'),
+  applySettings: (settings: any) => ipcRenderer.invoke('apply-settings', settings),
 
   // ── Events ───────────────────────────────────────────────────
   onServerStatus: (callback: (status: any) => void) => {
-    ipcRenderer.on('server-status', (_e, status) => callback(status));
+    return subscribe('server-status', callback);
   },
   onAppStatus: (callback: (status: any) => void) => {
     ipcRenderer.on('app-status', (_e, status) => callback(status));
@@ -52,10 +75,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('connection-status', (_e, status) => callback(status));
   },
   onWindowMaximized: (callback: (maximized: boolean) => void) => {
-    ipcRenderer.on('window-maximized', (_e, maximized) => callback(maximized));
+    return subscribe('window-maximized', callback);
   },
   onUpdateStatus: (callback: (status: any) => void) => {
-    ipcRenderer.on('update-status', (_e, status) => callback(status));
+    return subscribe('update-status', callback);
   },
 
   // ── Cleanup ──────────────────────────────────────────────────

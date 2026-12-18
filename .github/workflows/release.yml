@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - 'codex/release-*'
     tags:
       - 'v*'
 
@@ -9,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  publish-cli:
+  validate:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,23 +28,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Validate release version
+        run: node -e "const tag = 'v' + require('./apps/desktop/package.json').version; if (process.env.GITHUB_REF_NAME !== (process.env.GITHUB_REF_TYPE === 'tag' ? tag : 'codex/release-' + tag)) process.exit(1)"
+
       - name: Build
         run: npm run build
 
       - name: Test
         run: npm test
 
-      - name: Publish @bab/cli to npm
-        run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            npm publish --workspace @bab/cli --access public
-          else
-            echo "NPM_TOKEN not configured — skipping npm publish"
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Check dashboard types
+        run: npx tsc -p apps/dashboard/tsconfig.json --noEmit
+
+      - name: Audit runtime and build dependencies
+        run: npm audit
 
   desktop:
+    needs: validate
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -82,6 +84,21 @@ jobs:
         working-directory: apps/desktop
         run: npm run ${{ matrix.build }}
 
+      - name: Check desktop configuration and dependencies
+        working-directory: apps/desktop
+        run: npm test && npm audit --omit=dev
+
+      - name: Report build dependency advisories
+        working-directory: apps/desktop
+        run: npm audit
+        continue-on-error: true
+
+      - name: Test packaged Windows app
+        if: runner.os == 'Windows'
+        env:
+          BAB_PACKAGED_EXE: ${{ github.workspace }}\apps\desktop\release\win-unpacked\Browser AI Bridge.exe
+        run: node scripts/smoke-desktop.mjs
+
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
@@ -92,20 +109,50 @@ jobs:
             apps/desktop/release/*.zip
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
-            apps/desktop/release/*.yml
-          if-no-files-found: warn
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/*.sha256
+            apps/desktop/release/*.blockmap
+          if-no-files-found: error
 
   release:
+    if: github.ref_type == 'tag'
     needs: desktop
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
       - name: Download installers
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify the full release
+        run: node scripts/verify-release.cjs release-artifacts --all
+
+      - name: Check for an existing release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if result=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1); then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$result" == *'release not found'* ]]; then
+            echo 'found=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "$result" >&2
+            exit 1
+          fi
 
       - name: Create GitHub Release
+        if: steps.existing.outputs.found == 'false'
         uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/**/*
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true

@@ -1,0 +1,12 @@
+{
+  "id": "my-chat",
+  "name": "My permitted chat interface",
+  "url": "http://127.0.0.1:8080",
+  "selectors": {
+    "input": ["textarea", "[contenteditable=true]"],
+    "sendButton": ["button[type=submit]"],
+    "response": ["[data-role=assistant]"],
+    "loading": ["[data-generating=true]"]
+  },
+  "responseTimeout": 120000
+}

@@ -1,4 +1,5 @@
 import type { Browser } from 'playwright-core';
+import { createHash } from 'node:crypto';
 import { BrowserSession } from './browser-session.js';
 import { TabManager } from './tab-manager.js';
 import { MessageSender } from './message-sender.js';
@@ -40,6 +41,20 @@ export class PlaywrightAdapter {
   protected config: PlaywrightAdapterConfig;
   private inputSelectors: string[];
   private cancelled = false;
+  private targetPageUrl?: string;
+  private startPageUrl?: string;
+
+  setStartPageUrl(url: string): void {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || parsed.origin !== new URL(this.siteUrl).origin) throw new Error('Background chat URL must belong to the selected provider');
+    this.startPageUrl = parsed.href;
+  }
+
+  setTargetPageUrl(url: string): void {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Tab URL must use HTTP(S) without credentials');
+    this.targetPageUrl = url;
+  }
 
   constructor(
     siteId: string,
@@ -83,53 +98,71 @@ export class PlaywrightAdapter {
           }
         })();
         const patterns = [hostHint, this.siteId, this.siteUrl];
-        const session = await this.tabManager.createSession(undefined, { urlPatterns: patterns });
+        const session = await this.tabManager.createSession(undefined, {
+          urlPatterns: patterns, exactUrl: this.targetPageUrl,
+        });
 
         // Only navigate when we opened a blank/new tab — don't kick the user
         // off the page they already had open.
-        try {
+        {
           const url = session.url || '';
           const isBlank = !url || url === 'about:blank';
           const matches = patterns.some((p) => url.toLowerCase().includes(p.toLowerCase()));
-          if (isBlank || !matches) {
-            await session.navigate(this.siteUrl);
+          if (!this.targetPageUrl && (isBlank || !matches || (this.startPageUrl && url !== this.startPageUrl))) {
+            await session.navigate(this.startPageUrl ?? this.siteUrl);
           }
-        } catch {
-          await session.navigate(this.siteUrl);
         }
 
         await this.waitForReady(session);
         return session;
       },
-      { maxRetries: 2, initialDelay: 500, maxDelay: 2000 }
+      { maxRetries: 0 }
     );
   }
 
   async waitForReady(session: BrowserSession): Promise<void> {
-    for (const selector of this.inputSelectors) {
-      try {
-        await session.waitForSelector(selector, 5000);
-        return;
-      } catch {
-        // Try next selector
-      }
+    try {
+      // Wait for any supported input at once; fallback selectors must not add
+      // a separate five-second delay each (or multiply across retries).
+      await Promise.any(this.inputSelectors.map((selector) => session.waitForSelector(selector, 20000)));
+    } catch {
+      throw new Error(`Could not find ${this.displayName} input field. The chat did not become ready. `
+        + 'A saved login does not guarantee background access; check the visible chat for sign-in or site verification, or use the open-browser connection.');
     }
-
-    throw new Error(`Could not find ${this.displayName} input field`);
   }
 
-  async sendMessage(session: BrowserSession, message: string, context?: string): Promise<void> {
+  async sendMessage(session: BrowserSession, message: string, context?: string, retries = 2): Promise<void> {
     const fullMessage = context ? `${context}\n\n${message}` : message;
+    await this.responseReader.captureBaseline(session);
 
     await withRetry(
       () => this.messageSender.send(session, fullMessage),
-      { maxRetries: 2, initialDelay: 500, maxDelay: 2000 }
+      { maxRetries: retries, initialDelay: 500, maxDelay: 2000 }
     );
   }
 
   async readResponse(session: BrowserSession): Promise<string> {
     this.cancelled = false;
     return await this.responseReader.waitForResponse(session);
+  }
+
+  async getConversationMarker(session: BrowserSession): Promise<string | null> {
+    // URL + response count/text detect a different conversation or manual chat
+    // activity. This snapshot never leaves the machine.
+    const page = session.getPage();
+    if (!page) return null;
+    const state = await page.evaluate(({ responses, loading }) => ({
+      loading: loading.some((selector) => {
+        try { return Array.from(document.querySelectorAll(selector)).some((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'); }
+        catch { return false; }
+      }),
+      responses: responses.map((selector) => {
+        try { const elements = document.querySelectorAll(selector); return [elements.length, elements[elements.length - 1]?.textContent?.trim() ?? '']; }
+        catch { return [0, '']; }
+      }),
+    }), { responses: toSelectorList(this.config.selectors.response), loading: this.config.selectors.loading ? toSelectorList(this.config.selectors.loading) : [] });
+    if (state.loading) return null;
+    return createHash('sha256').update(JSON.stringify([session.id, page.url(), state.responses])).digest('hex');
   }
 
   async *streamResponse(session: BrowserSession): AsyncIterable<string> {
@@ -156,7 +189,7 @@ export class PlaywrightAdapter {
     return this.config.stream;
   }
 
-  async close(): Promise<void> {
-    await this.tabManager.closeAll();
+  async close(detachOnly = false): Promise<void> {
+    await this.tabManager.closeAll(detachOnly);
   }
 }

@@ -77,8 +77,19 @@ export class RequestValidator {
         return { valid: false, error: `Message ${i} role is required` };
       }
 
-      if (!['system', 'user', 'assistant'].includes(msg.role)) {
-        return { valid: false, error: `Message ${i} role must be system, user, or assistant` };
+      if (!['system', 'developer', 'user', 'assistant', 'tool'].includes(msg.role)) {
+        return { valid: false, error: `Message ${i} role must be system, developer, user, assistant, or tool` };
+      }
+
+      if (Array.isArray(msg.content)) {
+        if (msg.content.some((part: any) => !part || part.type !== 'text' || typeof part.text !== 'string')) {
+          return { valid: false, error: `Message ${i}: only text content parts are supported by this bridge` };
+        }
+        if (msg.content.reduce((length: number, part: any) => length + part.text.length, 0) > this.config.maxMessageLength) {
+          return { valid: false, error: `Message ${i} too long. Maximum: ${this.config.maxMessageLength} characters` };
+        }
+      } else if (msg.content !== undefined && msg.content !== null && typeof msg.content !== 'string') {
+        return { valid: false, error: `Message ${i} content must be text` };
       }
 
       if (msg.content && typeof msg.content === 'string') {
@@ -91,6 +102,11 @@ export class RequestValidator {
       }
     }
 
+    if (req.tools !== undefined && (!Array.isArray(req.tools) || req.tools.some((tool: any) =>
+      tool?.type !== 'function' || typeof tool.function?.name !== 'string' || !tool.function.name.trim()
+      || !tool.function.parameters || typeof tool.function.parameters !== 'object' || Array.isArray(tool.function.parameters)))) {
+      return { valid: false, error: 'tools must contain named functions with JSON parameter schemas' };
+    }
     return { valid: true };
   }
 

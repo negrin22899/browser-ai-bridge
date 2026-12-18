@@ -1,96 +1,87 @@
 name: CI
-
 on:
   push:
-    branches: [master, main]
   pull_request:
     branches: [master, main]
-
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
-
     strategy:
       matrix:
-        node-version: [20.x, 22.x]
-
+        node: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Run unit tests
-        run: npm test
-
-  lint:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Use Node.js 22.x
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Check types
-        run: npm run build
-
-  integration:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Use Node.js 22.x
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build packages
-        run: npm run build
-
-      - name: Install integration test deps
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx tsc -p apps/dashboard/tsconfig.json --noEmit
+      - run: npm test
+      - run: npm audit
+      - run: npm ci
         working-directory: tests/integration
-        run: npm ci
-
-      - name: Run deterministic integration tests
+      - run: npm test
         working-directory: tests/integration
-        run: npx vitest run openai-api.test.ts
-
-  security:
-    runs-on: ubuntu-latest
-
+      - run: npx playwright-core install --with-deps chromium
+      - name: Use the downloaded Chromium for local fixtures
+        run: node -e "require('fs').appendFileSync(process.env.GITHUB_ENV, 'BAB_CHROMIUM_PATH=' + require('playwright-core').chromium.executablePath() + '\n')"
+      - run: npm run test:local
+      - run: npm run test:ide
+  desktop-windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use Node.js 22.x
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22.x
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run security audit
-        run: npm audit --production
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm audit
+        working-directory: apps/desktop
         continue-on-error: true
+      - run: npm audit --omit=dev
+        working-directory: apps/desktop
+      - run: npm test
+        working-directory: apps/desktop
+      - run: npx playwright-core install chromium
+      - run: node -e "require('fs').appendFileSync(process.env.GITHUB_ENV, 'BAB_CHROMIUM_PATH=' + require('playwright-core').chromium.executablePath() + '\n')"
+      - run: npm run test:desktop
+      - run: npm run pack
+        working-directory: apps/desktop
+      - name: Test packaged app with isolated settings
+        env:
+          BAB_PACKAGED_EXE: ${{ github.workspace }}\apps\desktop\release\win-unpacked\Browser AI Bridge.exe
+        run: node scripts/smoke-desktop.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: desktop-diagnostics
+          path: tmp/connection-*.png
+  docker:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t bab-ci .
+      - name: Check container startup and authentication without calling an external model
+        run: |
+          docker run -d --rm --name bab-ci -p 127.0.0.1:3000:3000 -e BAB_API_TOKEN=local-ci-fixture-token-12345 -e BAB_API_MODEL=fixture -e OPENAI_API_KEY=fixture bab-ci
+          for attempt in {1..20}; do
+            if curl -fsS http://127.0.0.1:3000/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/models)" = 401
+          curl -fsS -H 'Authorization: Bearer local-ci-fixture-token-12345' http://127.0.0.1:3000/models
+      - if: always()
+        run: docker logs bab-ci

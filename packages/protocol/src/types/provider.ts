@@ -20,6 +20,8 @@ export interface Provider {
 
   /** Send a message and get response */
   send(request: ChatCompletionRequest): Promise<ChatCompletionResponse>;
+  /** Explicit greeting diagnostic without tool context or re-submission. */
+  probe?(prompt?: string): Promise<ChatCompletionResponse>;
 
   /** Stream response chunks */
   stream(request: ChatCompletionRequest): AsyncIterable<ChatCompletionChunk>;

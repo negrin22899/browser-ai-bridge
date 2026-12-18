@@ -1,7 +1,7 @@
 # 🌉 Browser AI Bridge
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js](https://img.shields.io/badge/Node.js-20+-green.svg)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.12+-green.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6+-blue.svg)](https://www.typescriptlang.org/)
 [![GitHub Stars](https://img.shields.io/github/stars/negrin22899/browser-ai-bridge?style=social)](https://github.com/negrin22899/browser-ai-bridge)
 [![GitHub Issues](https://img.shields.io/github/issues/negrin22899/browser-ai-bridge)](https://github.com/negrin22899/browser-ai-bridge/issues)
@@ -33,11 +33,13 @@
 
 **Просто скачайте и установите — никакого терминала!**
 
+[Version 1.2.5](https://github.com/negrin22899/browser-ai-bridge/releases/tag/v1.2.5)
+
 | Платформа | Скачать |
 |-----------|---------|
-| 🪟 Windows | [⬇️ Скачать установщик (.exe)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge.Setup.1.1.0.exe) |
-| 🍎 macOS | [⬇️ Скачать установщик (.dmg)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge-1.1.0-arm64.dmg) |
-| 🐧 Linux | [⬇️ Скачать установщик (.AppImage)](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.1.0/Browser.AI.Bridge-1.1.0.AppImage) |
+| Windows x64 | [.exe](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-win-x64.exe) |
+| macOS (Apple Silicon) | [.dmg](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-mac-arm64.dmg) |
+| Linux x64 | [.AppImage](https://github.com/negrin22899/browser-ai-bridge/releases/download/v1.2.5/Browser-AI-Bridge-1.2.5-linux-x64.AppImage) |
 
 **Установка:**
 1. Скачайте установщик для вашей ОС
@@ -49,10 +51,6 @@
 ### Для разработчиков
 
 ```bash
-# Быстрая настройка
-npx browser-ai-bridge init
-
-# Или клонирование и настройка
 git clone https://github.com/negrin22899/browser-ai-bridge.git
 cd browser-ai-bridge
 npm run setup

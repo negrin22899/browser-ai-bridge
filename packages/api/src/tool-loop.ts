@@ -7,6 +7,7 @@ import type {
 } from '@bab/protocol';
 import type { Provider } from '@bab/protocol';
 import type { Runtime } from '@bab/runtime';
+import { randomUUID } from 'node:crypto';
 import type { Logger, EventBus } from '@bab/core';
 
 export interface ToolLoopOptions {
@@ -40,7 +41,7 @@ const REPAIR_PROMPT =
  */
 export async function runToolLoop(
   provider: Provider,
-  runtime: Runtime,
+  runtime: Runtime | undefined,
   logger: Logger,
   request: ChatCompletionRequest,
   sessionId: string,
@@ -73,6 +74,20 @@ export async function runToolLoop(
     }
 
     const calls = extractToolCalls(choice.message);
+    // Explicit request tools belong to the IDE, even when a name happens to
+    // match a tool in the bridge runtime. Browser actions need OpenAI encoding.
+    if (request.tools?.length && calls.length) {
+      const allowed = new Set(request.tools.map((tool) => tool.function.name));
+      const unknown = calls.find((call) => !allowed.has(call.function.name));
+      if (unknown) throw new Error(`Provider requested an unadvertised IDE tool: ${unknown.function.name}`);
+      const clientCalls = choice.message.tool_calls?.length ? calls
+        : calls.map((call) => ({ ...call, id: `call_${randomUUID().replace(/-/g, '')}` }));
+      const normalized: ChatCompletionResponse = { ...response, choices: response.choices.map((item, index) => index === 0
+        ? { ...item, message: { ...item.message, content: null, tool_calls: clientCalls }, finish_reason: 'tool_calls' } : item) };
+      options?.onMessage?.(normalized.choices[0].message);
+      options?.eventBus?.emit('loop.final', { sessionId, iterations: iteration + 1, duration: Date.now() - startedAt });
+      return normalized;
+    }
     if (calls.length === 0) {
       // The provider sometimes returns truncated/malformed actions JSON (common
       // on long code edits). Detect it and ask for a clean retry instead of
@@ -108,6 +123,7 @@ export async function runToolLoop(
       iteration,
       tools: calls.map((c) => c.function.name),
     });
+    if (!runtime) throw new Error('No runtime available to execute tool calls');
     options?.eventBus?.emit('loop.iteration', {
       sessionId,
       iteration,
@@ -154,8 +170,11 @@ export async function runToolLoop(
         '\n\nContinue using these results. If the task is now complete, reply with your final answer in plain text (no JSON, no actions).',
     };
 
-    messages.push(resultsMessage);
-    options?.onMessage?.(resultsMessage);
+    const followups: Message[] = provider.type === 'api' && choice.message.tool_calls?.length
+      ? results.map((result) => ({ role: 'tool', tool_call_id: result.id, content: JSON.stringify({ results: [result] }) }))
+      : [resultsMessage];
+    messages.push(...followups);
+    for (const message of followups) options?.onMessage?.(message);
   }
 
   // Maximum iterations reached — return the last response with a note.
@@ -183,7 +202,7 @@ export async function runToolLoop(
  */
 export async function* runToolLoopStream(
   provider: Provider,
-  runtime: Runtime,
+  runtime: Runtime | undefined,
   logger: Logger,
   request: ChatCompletionRequest,
   sessionId: string,
@@ -194,6 +213,14 @@ export async function* runToolLoopStream(
   const id = response.id || `stream-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
   const content = response.choices[0]?.message?.content ?? '';
+  const toolCalls = response.choices[0]?.message?.tool_calls;
+  if (toolCalls?.length) {
+    yield { id, object: 'chat.completion.chunk', created, model: response.model,
+      choices: [{ index: 0, delta: { role: 'assistant', tool_calls: toolCalls.map((call, index) => ({ ...call, index })) }, finish_reason: null }] };
+    yield { id, object: 'chat.completion.chunk', created, model: response.model,
+      choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] };
+    return;
+  }
 
   yield {
     id,

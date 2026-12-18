@@ -178,7 +178,8 @@ export function getBrowserInfo(id: BrowserId): BrowserInfo | null {
   const c = CANDIDATES.find((x) => x.id === id);
   if (!c) return null;
   const p = platformPaths(c);
-  const exe = firstExisting(p.exe);
+  const exe = firstExisting(c.id === 'chromium' && process.env.BAB_CHROMIUM_PATH
+    ? [process.env.BAB_CHROMIUM_PATH, ...p.exe] : p.exe);
   const data = firstExisting(p.data);
   return {
     id: c.id,

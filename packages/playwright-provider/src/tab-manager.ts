@@ -47,7 +47,7 @@ export class TabManager {
     return real.length === 1 ? real[0] : null;
   }
 
-  async createSession(id?: string, opts?: { urlPatterns?: string[] }): Promise<BrowserSession> {
+  async createSession(id?: string, opts?: { urlPatterns?: string[]; exactUrl?: string }): Promise<BrowserSession> {
     if (!this.browser) {
       throw new Error('Browser not connected');
     }
@@ -55,7 +55,10 @@ export class TabManager {
     const sessionId = id ?? `session-${Date.now()}`;
     let page: Page;
 
-    const existing = opts?.urlPatterns?.length ? this.findExistingPage(opts.urlPatterns) : null;
+    const existing = opts?.exactUrl
+      ? this.browser.contexts().flatMap((context) => context.pages()).find((p) => p.url() === opts.exactUrl)
+      : opts?.urlPatterns?.length ? this.findExistingPage(opts.urlPatterns) : null;
+    if (opts?.exactUrl && !existing) throw new Error('Selected browser tab is no longer open');
     if (existing) {
       console.log('[tabs] Reusing existing tab:', existing.url());
       page = existing;
@@ -108,8 +111,8 @@ export class TabManager {
     }
   }
 
-  async closeAll(): Promise<void> {
-    const closePromises = Array.from(this.sessions.values()).map(s => s.close());
+  async closeAll(detachOnly = false): Promise<void> {
+    const closePromises = Array.from(this.sessions.values()).map(s => detachOnly ? s.detach() : s.close());
     await Promise.all(closePromises);
     this.sessions.clear();
     this.activeSessionId = null;

@@ -11,7 +11,11 @@ tmp/
 .mimocode/
 .freebuff/
 apps/desktop/release/
-package-lock.json
+.bab-custom-profile/
+bab-cdp-profile/
+.browser-ai-bridge/
+auth-cookies.json
+api-token
 
 # CLI diagnostic dumps (bab diagnose --output)
 bab-diagnostic-*.json

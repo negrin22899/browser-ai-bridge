@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { createServer } from '@bab/api';
+import { createServer, LocalAuth } from '@bab/api';
 import { EventBus, Logger, SessionManager, ProviderManager } from '@bab/core';
 import { Runtime } from '@bab/runtime';
 import { PromptEngine } from '@bab/prompt-engine';
@@ -224,6 +224,8 @@ describe('Stage 6: OpenAI API Integration Tests', () => {
       promptEngine,
       runtime,
       eventBus,
+      // These tests exercise OpenAI compatibility, not auth (see api-auth.test.ts).
+      localAuth: LocalAuth.disabled(),
     });
   });
 

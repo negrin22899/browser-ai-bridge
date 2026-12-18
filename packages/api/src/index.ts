@@ -3,8 +3,24 @@ export { runToolLoop, runToolLoopStream, extractToolCalls, parseActionsJson } fr
 export type { ToolLoopOptions } from './tool-loop.js';
 export { ConfigStore, DEFAULT_CONFIG } from './config-store.js';
 export type { AppConfig } from './config-store.js';
-export { TeamAuth } from './team-auth.js';
+export { TeamAuth, parseBearerHeader } from './team-auth.js';
 export type { ClientCredential, ClientIdentity, ClientRole } from './team-auth.js';
+export {
+  LocalAuth,
+  generateToken,
+  defaultTokenFile,
+  TOKEN_PREFIX,
+  MIN_TOKEN_LENGTH,
+} from './local-auth.js';
+export type { LocalAuthOptions, LocalAuthStatus } from './local-auth.js';
+export {
+  isAllowedHostHeader,
+  isAllowedOrigin,
+  isCrossSiteBrowserRequest,
+  isLoopbackHostname,
+  isPublicRoute,
+  splitHostHeader,
+} from './network-guard.js';
 export { StatePersistence } from './persistence.js';
 export type { PersistedSession, PersistedState } from './persistence.js';
 export { RateLimiter } from './rate-limiter.js';

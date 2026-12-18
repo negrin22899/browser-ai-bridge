@@ -29,8 +29,8 @@ function checkNodeVersion() {
   const nodeVersion = process.version;
   const major = parseInt(nodeVersion.slice(1).split('.')[0]);
   
-  if (major < 20) {
-    console.error(`❌ Node.js 20+ required. Current version: ${nodeVersion}`);
+  if (major < 22 || (major === 22 && Number(nodeVersion.slice(1).split('.')[1]) < 12)) {
+    console.error(`❌ Node.js 22.12+ required. Current version: ${nodeVersion}`);
     console.error('   Download: https://nodejs.org/');
     process.exit(1);
   }
@@ -126,24 +126,19 @@ function printSuccess() {
 
 Next steps:
 
-1. Sign in to your AI provider in Chrome:
-   - Gemini: https://gemini.google.com
-   - ChatGPT: https://chatgpt.com
-   - Claude: https://claude.ai
-   - DeepSeek: https://chat.deepseek.com
+1. For the desktop app:
+   npm --prefix apps/desktop ci
+   npm --prefix apps/desktop start
 
-2. Start the server:
-   node apps/cli/dist/index.js serve --site gemini
+2. Choose API / local model, a dedicated browser profile, or an open CDP tab.
+   Select a project directory and test the response.
 
-3. Use in your IDE:
-   - API URL: http://localhost:3000/v1/chat/completions
-   - Model: gemini, chatgpt, claude, or deepseek
+3. CLI (a permitted browser connection):
+   node apps/cli/dist/index.js login --site gemini
+   node apps/cli/dist/index.js serve --connection managed --site gemini --workspace /path/to/project
 
-Quick commands:
-  bab serve --site gemini     # Start with Gemini
-  bab serve --site chatgpt    # Start with ChatGPT
-  bab chat "Hello!"           # Quick chat
-  bab doctor                  # Check system
+The bridge API requires a bearer token. Show it with:
+   node apps/cli/dist/index.js token
 
 Documentation:
   README.md                   # Overview

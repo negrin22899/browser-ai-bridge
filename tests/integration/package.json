@@ -8,11 +8,14 @@
   "devDependencies": {
     "@bab/api": "file:../../packages/api",
     "@bab/core": "file:../../packages/core",
-    "@bab/runtime": "file:../../packages/runtime",
     "@bab/prompt-engine": "file:../../packages/prompt-engine",
+    "@bab/runtime": "file:../../packages/runtime",
     "@bab/tools-fs": "file:../../packages/tools/fs",
     "@bab/tools-git": "file:../../packages/tools/git",
     "@bab/tools-shell": "file:../../packages/tools/shell",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "browser-ai-bridge": "file:../.."
   }
 }

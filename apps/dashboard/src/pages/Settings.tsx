@@ -35,9 +35,9 @@ const DEFAULT_SETTINGS = {
     auditLog: true,
   },
   tools: {
-    workingDirectory: '~',
+    workingDirectory: '',
     maxExecutionTime: 30000,
-    shell: 'bash',
+    shell: 'system',
   },
 };
 
@@ -48,6 +48,7 @@ export default function Settings() {
   const [activeSection, setActiveSection] = useState('general');
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState('');
   const [browsers, setBrowsers] = useState<BrowserInfo[]>([]);
 
   useEffect(() => {
@@ -97,15 +98,17 @@ export default function Settings() {
 
   const handleSave = async () => {
     setSaveState('saving');
+    setSaveError('');
     try {
-      if (isElectron() && window.electronAPI?.saveSettings) {
-        const ok = await window.electronAPI.saveSettings(settings);
-        if (!ok) throw new Error('IPC save returned false');
+      if (isElectron() && window.electronAPI?.applySettings) {
+        const result = await window.electronAPI.applySettings(settings);
+        if (!result.success) throw new Error(result.error || 'Could not apply settings');
       } else {
         localStorage.setItem('bab-settings', JSON.stringify(settings));
       }
       // Mirror to the backend config so server-side features see the same values.
       try {
+        if (!isElectron())
         await api.saveConfig(settings);
       } catch {
         // Server not running — local settings are still saved.
@@ -114,6 +117,7 @@ export default function Settings() {
       setTimeout(() => setSaveState('idle'), 2000);
     } catch (err) {
       console.error('Save settings failed:', err);
+      setSaveError(err instanceof Error ? err.message : String(err));
       setSaveState('error');
       setTimeout(() => setSaveState('idle'), 3000);
     }
@@ -162,6 +166,7 @@ export default function Settings() {
         </button>
       </div>
 
+      {saveError && <p role="alert" className="mb-4 text-danger">{saveError}</p>}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Sidebar */}
         <div className="lg:col-span-1">
@@ -408,7 +413,12 @@ export default function Settings() {
                       }
                       className={inputClass}
                     />
-                    <button className={`px-4 py-2.5 rounded-lg ${
+                    <button type="button" aria-label={language === 'ru' ? 'Выбрать папку проекта' : 'Choose project folder'}
+                      onClick={async () => {
+                        const selected = await window.electronAPI?.chooseWorkspace();
+                        if (selected) setSettings((prev) => ({ ...prev, tools: { ...prev.tools, workingDirectory: selected } }));
+                      }}
+                      className={`px-4 py-2.5 rounded-lg ${
                       theme === 'dark' ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-700'
                     }`}>
                       <Folder className="w-4 h-4" />
@@ -447,6 +457,7 @@ export default function Settings() {
                     }
                     className={inputClass}
                   >
+                    <option value="system">{language === 'ru' ? 'Системная оболочка' : 'System shell'}</option>
                     <option value="bash">Bash</option>
                     <option value="zsh">Zsh</option>
                     <option value="powershell">PowerShell</option>

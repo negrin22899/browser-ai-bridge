@@ -44,6 +44,17 @@ describe('detectIde', () => {
 });
 
 describe('PromptEngine', () => {
+  it('uses a shorter browser protocol while preserving every schema field and tool description', () => {
+    const engine = new PromptEngine();
+    const tools = [{ ...mockTools[0], parameters: { ...mockTools[0].parameters,
+      additionalProperties: false, properties: { path: { type: 'string', pattern: '^src/', description: 'Stay inside src' },
+        nested: { type: 'array', items: { enum: ['a', 'b'] } } } } }];
+    const compact = engine.generateCompactSystemPrompt(tools);
+    expect(compact).toContain(JSON.stringify(tools[0].parameters));
+    expect(compact).toContain(tools[0].description);
+    expect(compact).toContain('external tools');
+    expect(compact.length).toBeLessThan(engine.generateSystemPrompt(tools).length / 2);
+  });
   it('should generate system prompt with tool descriptions', () => {
     const engine = new PromptEngine();
     const prompt = engine.generateSystemPrompt(mockTools);

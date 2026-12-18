@@ -104,7 +104,7 @@ export default function PermissionPrompt() {
                 <button
                   disabled={busyId === req.id}
                   onClick={() => act(req.id, () => api.approvePermission(req.id, 'once'))}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors bg-primary-500 text-white hover:bg-primary-600 disabled:opacity-50"
+                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors bg-accent text-accent-fg hover:opacity-90 disabled:opacity-50"
                 >
                   <Check className="w-4 h-4" />
                   {t('permission.allowOnce')}

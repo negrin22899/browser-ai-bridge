@@ -86,6 +86,7 @@ export interface ToolContext {
   workingDirectory: string;
   scope: ToolScope;
   env: Record<string, string>;
+  shell?: string;
 }
 
 export interface ToolScope {

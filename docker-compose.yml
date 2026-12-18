@@ -1,9 +1,16 @@
 services:
   bab:
     build: .
+    # Loopback-only by default: the API is not published to the network.
+    # Change this line deliberately if remote access is required.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
+      # Required — the container refuses to start an unauthenticated API.
+      # Generate one with: openssl rand -base64 32
+      - BAB_API_TOKEN=${BAB_API_TOKEN:?set BAB_API_TOKEN (e.g. openssl rand -base64 32)}
+      - BAB_API_FORMAT=${BAB_API_FORMAT:-openai}
+      - BAB_API_MODEL=${BAB_API_MODEL:?set BAB_API_MODEL to your provider model name}
       # Native API fallback (pick the provider you use).
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}

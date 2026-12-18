@@ -22,6 +22,13 @@ import { ResponseCache } from './response-cache.js';
 import { computeReliability } from './provider-reliability.js';
 import { MetricsCollector, createRequestMetrics } from './metrics.js';
 import { TeamAuth, type ClientIdentity } from './team-auth.js';
+import { LocalAuth } from './local-auth.js';
+import {
+  isAllowedHostHeader,
+  isAllowedOrigin,
+  isCrossSiteBrowserRequest,
+  isPublicRoute,
+} from './network-guard.js';
 
 type ServerEnv = {
   Variables: {
@@ -42,13 +49,31 @@ interface ServerDeps {
   validator?: RequestValidator;
   responseCache?: ResponseCache;
   teamAuth?: TeamAuth;
+  /**
+   * Machine token used to authorise local clients. When omitted a default
+   * LocalAuth is created (token in ~/.browser-ai-bridge/api-token), so every
+   * server requires a token unless it was explicitly disabled.
+   */
+  localAuth?: LocalAuth;
+  /** Allow requests whose Host is not loopback (explicit network mode). */
+  allowRemoteHosts?: boolean;
+  /** Extra browser origins allowed in addition to loopback ones. */
+  allowedOrigins?: string[];
 }
 
 export function createServer(deps: ServerDeps): Hono<ServerEnv> {
   const app = new Hono<ServerEnv>();
   const { providerManager, sessionManager, logger, promptEngine } = deps;
   const teamAuth = deps.teamAuth;
+  const localAuth = deps.localAuth ?? new LocalAuth();
+  // Team mode implies authentication even if the local token was disabled.
+  const authRequired = localAuth.enabled || teamAuth?.enabled === true;
+  const allowRemoteHosts = deps.allowRemoteHosts === true;
+  const allowedOrigins = deps.allowedOrigins ?? [];
   const rateLimiter = deps.rateLimiter ?? new RateLimiter();
+  // Status polling must not consume the model/tool request budget, or hide
+  // a connection error behind HTTP 429 while the desktop waits for readiness.
+  const healthRateLimiter = new RateLimiter({ maxRequests: 300 });
   const validator = deps.validator ?? new RequestValidator();
   const configStore = deps.configStore ?? new ConfigStore();
   const metrics = deps.metrics ?? new MetricsCollector();
@@ -69,22 +94,60 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
     return sessions.filter((s) => s.getMetadata<string>('clientId') === client.id);
   };
 
-  // CORS
+  // ── Network guards ───────────────────────────────────────────
+  //
+  // These run before any handler and are NOT authentication. They make sure a
+  // random web page or a DNS-rebinding domain cannot reach the API surface at
+  // all; the bearer token is verified further down.
+
+  // 1. Host header — blocks DNS rebinding (evil.com resolving to 127.0.0.1).
+  app.use('*', async (c, next) => {
+    if (allowRemoteHosts) return next();
+    if (!isAllowedHostHeader(c.req.header('host'))) {
+      return c.json(
+        { error: { message: 'Forbidden: unexpected Host header', type: 'forbidden' } },
+        403
+      );
+    }
+    return next();
+  });
+
+  // 2. Browser origin and fetch metadata. `Origin: null` (file://, sandboxed
+  //    iframes, data: URLs) is rejected outright: it proves nothing about
+  //    who is calling and is the classic bypass for localhost APIs.
+  app.use('*', async (c, next) => {
+    if (isCrossSiteBrowserRequest(c.req.header('sec-fetch-site'))) {
+      return c.json(
+        { error: { message: 'Forbidden: cross-site browser request', type: 'forbidden' } },
+        403
+      );
+    }
+
+    if (!isAllowedOrigin(c.req.header('origin'), allowedOrigins)) {
+      return c.json(
+        { error: { message: 'Forbidden: origin not allowed', type: 'forbidden' } },
+        403
+      );
+    }
+
+    return next();
+  });
+
+  // 3. CORS — reflects only origins the guard already accepted.
   app.use('*', cors({
-    // Local tool: allow any loopback origin plus packaged Electron (the
-    // dashboard is loaded from file:// so its Origin header is "null").
-    origin: (origin: string) => {
-      if (!origin || origin === 'null') return origin;
-      return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin) ? origin : '';
-    },
+    origin: (origin: string) =>
+      origin && isAllowedOrigin(origin, allowedOrigins) ? origin : '',
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
+    exposeHeaders: ['X-Session-Id', 'X-Request-Id'],
+    maxAge: 600,
   }));
 
-  // Rate limiting
+  // Rate limiting (local clients share one bucket: the peer address is not
+  // trustworthy behind proxies, and spoofable headers must not bypass limits).
   app.use('*', async (c, next) => {
-    const ip = c.req.header('x-forwarded-for') || c.req.header('x-real-ip') || 'unknown';
-    const { allowed, info } = rateLimiter.check(ip);
+    const limiter = c.req.method === 'GET' && c.req.path === '/health' ? healthRateLimiter : rateLimiter;
+    const { allowed, info } = limiter.check('local');
 
     c.header('X-RateLimit-Limit', info.total.toString());
     c.header('X-RateLimit-Remaining', info.remaining.toString());
@@ -96,33 +159,60 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
     return next();
   });
 
-  // Team auth — when enabled, every route except /health requires a valid key.
-  // Keys may be passed via Authorization header or ?token= (for EventSource).
-  if (teamAuth?.enabled) {
-    app.use('*', async (c, next) => {
-      if (c.req.path === '/health') return next();
-
-      const authHeader = c.req.header('authorization');
-      const queryToken = c.req.query('token');
-      const identity = teamAuth.authenticate(
-        authHeader ?? (queryToken ? `Bearer ${queryToken}` : undefined)
-      );
-
-      if (!identity) {
-        return c.json(
-          { error: { message: 'Unauthorized: valid Bearer API key required', type: 'unauthorized' } },
-          401
-        );
-      }
-
+  // ── Authentication ───────────────────────────────────────────
+  //
+  // Every route except CORS preflight and liveness needs a bearer token.
+  // TeamAuth (RBAC) wins when it knows the key; otherwise the machine token
+  // from LocalAuth is accepted and acts as a local admin.
+  app.use('*', async (c, next) => {
+    const authHeader = c.req.header('authorization');
+    const identity = teamAuth?.authenticate(authHeader) ?? localAuth.authenticate(authHeader);
+    if (identity) {
       c.set('client', identity);
+    }
+
+    if (isPublicRoute(c.req.method, c.req.path)) {
       return next();
-    });
-  }
+    }
+
+    if (!authRequired) {
+      return next();
+    }
+
+    if (!identity) {
+      c.header('WWW-Authenticate', 'Bearer realm="browser-ai-bridge"');
+      return c.json(
+        {
+          error: {
+            message: 'Unauthorized: send Authorization: Bearer <api-token>',
+            type: 'unauthorized',
+          },
+        },
+        401
+      );
+    }
+
+    return next();
+  });
 
   // ── Health ───────────────────────────────────────────────────
+  //
+  // Liveness is public so the desktop app can tell whether the server is up,
+  // but provider state, error strings and account hints are only returned to
+  // authenticated callers.
 
   app.get('/health', async (c) => {
+    const authenticated = !authRequired || getClient(c) !== null;
+
+    if (!authenticated) {
+      return c.json({
+        status: 'ok',
+        service: 'browser-ai-bridge',
+        authRequired: true,
+        timestamp: Date.now(),
+      });
+    }
+
     const healthResults = await providerManager.healthCheckAll();
     const providerEntries = Array.from(healthResults.entries());
     // No providers at all is not "ok" — an empty bridge can't answer anything.
@@ -131,6 +221,7 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
     return c.json({
       status: allHealthy ? 'ok' : 'degraded',
       timestamp: Date.now(),
+      authRequired,
       providers: Object.fromEntries(healthResults),
     });
   });
@@ -154,6 +245,36 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
   app.get('/v1/models', listModels);
 
   // ── Providers ────────────────────────────────────────────────
+
+  app.post('/v1/providers/:id/probe', async (c) => {
+    let prompt = 'Hello';
+    try {
+      const raw = await c.req.text();
+      if (raw.length > 8192) return c.json({ error: { message: 'Test message is too long' } }, 413);
+      const body = raw.trim() ? JSON.parse(raw) : {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: { message: 'Message JSON must be an object' } }, 400);
+      if (body.prompt !== undefined) {
+        if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 4000) {
+          return c.json({ error: { message: 'Enter a message of 1–4000 characters' } }, 400);
+        }
+        prompt = body.prompt.trim();
+      }
+    } catch { return c.json({ error: { message: 'Invalid message JSON' } }, 400); }
+    const provider = providerManager.get(c.req.param('id'));
+    if (!provider) return c.json({ error: { message: 'Provider not found' } }, 404);
+    if (provider.status !== 'connected') return c.json({ error: { message: 'Chat is not ready or is busy' } }, 409);
+    try {
+      // Only a greeting: no tool prompt, tool execution, workspace context,
+      // fallback model or automatic re-submission.
+      const result = provider.probe ? await provider.probe(prompt)
+        : await provider.send({ model: provider.id, messages: [{ role: 'user', content: prompt }] });
+      const response = result.choices?.[0]?.message?.content;
+      if (!response?.trim()) throw new Error('Chat returned an empty response');
+      return c.json({ prompt, response });
+    } catch (error) {
+      return c.json({ error: { message: error instanceof Error ? error.message : String(error) } }, 502);
+    }
+  });
 
   app.get('/v1/providers', (c) => {
     const providers = providerManager.list();
@@ -201,8 +322,14 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
     if (!validation.valid) {
       return c.json({ error: { message: validation.error } }, 400);
     }
+    body.messages = body.messages.map((message) => ({ ...message,
+      role: (message.role as string) === 'developer' ? 'system' : message.role,
+      content: Array.isArray(message.content) ? message.content.map((part: { text: string }) => part.text).join('\n') : message.content,
+    }));
 
     logger.info('Chat completion request', { model: body.model });
+    const useRuntimeTools = body.tool_choice !== 'none' && (!Array.isArray(body.tools) || body.tools.length > 0);
+    const useToolLoop = useRuntimeTools && (!!deps.runtime || !!body.tools?.length);
 
     const finishRequest = metricsHelpers.startRequest();
     const eventBus = deps.eventBus;
@@ -240,10 +367,21 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
 
       // Inject system prompt with tool negotiation if tools available.
       // Tailor the prompt to the calling IDE when it identifies itself.
-      const tools = provider.getTools?.() ?? [];
-      if (tools.length > 0 && !body.messages.some((m) => m.role === 'system')) {
+      const clientTools = body.tools ?? [];
+      const tools = clientTools.length
+        ? clientTools.map((tool) => ({ name: tool.function.name, description: tool.function.description ?? '', parameters: tool.function.parameters }))
+        : provider.getTools?.() ?? [];
+      if (useRuntimeTools && tools.length > 0
+        && (clientTools.length ? provider.type === 'browser' : !body.messages.some((m) => m.role === 'system'))) {
         const clientHint = c.req.header('user-agent') ?? c.req.header('x-client') ?? c.req.header('x-ide');
-        const systemPrompt = promptEngine.generateSystemPrompt(tools, undefined, detectIde(clientHint));
+        let systemPrompt = provider.type === 'browser'
+          ? promptEngine.generateCompactSystemPrompt(tools)
+          : promptEngine.generateSystemPrompt(tools, undefined, detectIde(clientHint));
+        if (clientTools.length) {
+          systemPrompt += '\nTools belong to the calling IDE; do not execute them in this chat.';
+          if (body.tool_choice === 'required') systemPrompt += '\nYou must call at least one of the listed tools.';
+          else if (typeof body.tool_choice === 'object') systemPrompt += `\nCall the tool ${JSON.stringify(body.tool_choice.function.name)}.`;
+        }
         body.messages.unshift({ role: 'system', content: systemPrompt });
       }
 
@@ -259,16 +397,10 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
           return c.json({ error: { message: 'Session not found' } }, 404);
         }
         sessionManager.setActive(requestedSessionId);
-      } else if (client?.role === 'member') {
-        // Team mode: members never share the global active session — each
-        // request without an explicit session_id starts a fresh, isolated one.
-        session = sessionManager.create(provider.id, body.model);
       } else {
-        try {
-          session = sessionManager.getActive();
-        } catch {
-          session = sessionManager.create(provider.id, body.model);
-        }
+        // OpenAI-compatible clients send their own history. Only an explicit
+        // session_id may bind a request to a previous conversation/provider.
+        session = sessionManager.create(provider.id, body.model);
       }
 
       // Tag sessions with their owning client so members only see their own.
@@ -301,7 +433,7 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
       }
 
       if (body.stream) {
-        if (deps.runtime) {
+        if (useToolLoop) {
           return streamToolLoopResponse(
             provider,
             deps.runtime,
@@ -331,14 +463,14 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
       }
 
       try {
-        const response = deps.runtime
+        const response = useToolLoop
           ? await runToolLoop(provider, deps.runtime, logger, body, session.id, {
               onMessage: (m) => session.addMessage(m),
               eventBus,
             })
           : await provider.send(body);
 
-        if (response.choices[0]?.message && !deps.runtime) {
+        if (response.choices[0]?.message && !useToolLoop) {
           session.addMessage(response.choices[0].message);
         }
 
@@ -373,14 +505,14 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
             return c.json({ ...cachedHit, session_id: session.id, cached: true });
           }
 
-          const fallbackResponse = deps.runtime
+          const fallbackResponse = useToolLoop
             ? await runToolLoop(provider, deps.runtime, logger, body, session.id, {
                 onMessage: (m) => session.addMessage(m),
                 eventBus,
               })
             : await provider.send(body);
 
-          if (fallbackResponse.choices[0]?.message && !deps.runtime) {
+          if (fallbackResponse.choices[0]?.message && !useToolLoop) {
             session.addMessage(fallbackResponse.choices[0].message);
           }
 
@@ -611,6 +743,10 @@ export function createServer(deps: ServerDeps): Hono<ServerEnv> {
     return c.json(configStore.get());
   });
 
+  app.get('/v1/runtime/config', (c) => {
+    return deps.runtime ? c.json(deps.runtime.getConfig()) : c.json({ error: { message: 'Runtime unavailable' } }, 503);
+  });
+
   app.put('/v1/config', async (c) => {
     let body: unknown;
     try {
@@ -786,7 +922,7 @@ function streamResponse(provider: Provider, request: ChatCompletionRequest, logg
 
 function streamToolLoopResponse(
   provider: Provider,
-  runtime: Runtime,
+  runtime: Runtime | undefined,
   logger: Logger,
   request: ChatCompletionRequest,
   sessionId: string,
